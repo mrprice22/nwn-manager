@@ -16,11 +16,42 @@ Two kinds of award, because two different questions are being asked:
   whole stable is strong; averaging is what makes the award mean "this player
   builds well" rather than "this player has one good character".
 
+  ROADMAP awards credit what a player put into the module rather than into
+  a character: ideas they reported that actually shipped, and the merit those
+  ideas are worth. They read the roadmap credit sidecar (--roadmap-credits)
+  and exist only when the build was given one.
+
 Ties list every winner: one award, but everyone level with the leader holds it.
-Admin and DM characters are excluded upstream and cannot appear here.
+Admin and DM characters are excluded upstream and cannot appear here; a roadmap
+award goes only to a player who has a player page, which excludes them too.
+
+FROZEN STANDINGS. The live board keeps moving, so a season's result at a given
+moment is preserved by freezing it (--hof-freeze LABEL --hof-freeze-date D):
+the awards are resolved once and written to ``hall-of-fame/<LABEL>.json`` as
+plain display data -- award, title, winners' public names, values -- and every
+later build renders that file as ``players/hall-of-fame-<LABEL>.html`` from the
+JSON alone (--hof-snapshots DIR), so it keeps working after the season's vault
+and databases are gone. What the freeze date means differs by award:
+
+  * roadmap awards count only ideas dated strictly BEFORE the freeze date --
+    the same rule Season 1's Hall of Fame applied with SEASON1_END, so a freeze
+    re-run later still reproduces the standings of that day;
+  * character and player awards are read from the characters as they are when
+    the freezing build runs (the .bic files hold no history), so the freeze has
+    to be run AT the date. The file records both the freeze date and the build
+    timestamp, and the page prints both.
+
+A frozen file holds no CD key, account id or character UUID: only the display
+names the live page already publishes. See :func:`freeze_achievements`.
 """
 
 from __future__ import annotations
+
+import json
+import re
+import sys
+from datetime import date, datetime
+from pathlib import Path
 
 from nwn_wiki.htmlgen.blocks import items_layout, toc_sidebar
 from nwn_wiki.htmlgen.chrome import write_page
@@ -66,6 +97,76 @@ PLAYER_AWARDS: list[tuple] = [
 ]
 
 
+# Roadmap awards: (id, title, blurb, idea type or None for merit, unit). The
+# names and blurbs are Season 1's (nwn_homers_lotr_s1 bin/halloffame/
+# roadmapawards.py), so a season's board reads the same as the last one.
+ROADMAP_AWARDS: list[tuple] = [
+    ("merit-earned", "Most Merit Earned",
+     "Merit points for reported ideas that shipped -- a defect is worth 1, an "
+     "enhancement 2, an exploit 3.", None, "merit"),
+    ("bug-hunter", "Chief Bug Hunter",
+     "Most reported defects that were actually fixed and shipped.",
+     "Defect", "shipped defects"),
+    ("white-hat", "White Hat",
+     "Most reported exploits that were closed. Finding them is one thing; "
+     "reporting them is another.", "Exploit", "shipped exploits"),
+    ("architect", "Chief Architect",
+     "Most suggested enhancements that made it into the module.",
+     "Enhancement", "shipped enhancements"),
+]
+
+# Fallbacks for a sidecar that predates the fields these are read from.
+_SHIPPED_STATUSES = {"implemented", "deployed", "awarded"}
+_MERIT_POINTS = {"Defect": 1, "Enhancement": 2, "Exploit": 3}
+
+
+def _idea_date(idea: dict) -> date | None:
+    raw = idea.get("date")
+    if isinstance(raw, str) and len(raw) >= 10:
+        try:
+            return date.fromisoformat(raw[:10])
+        except ValueError:
+            return None
+    return None
+
+
+def _roadmap_rows(until: date | None) -> list[dict]:
+    """One row per eligible player: shipped ideas per type, and merit earned.
+
+    ``until`` is an exclusive cutoff: an idea dated on or after it is left out.
+    An undated idea counts, as it did in Season 1 (``date.min`` < any cutoff).
+    """
+    ideas = state._PLAYER_IDEAS or {}
+    meta = state._ROADMAP or {}
+    if not ideas:
+        return []
+    shipped = {k for k, v in (meta.get("statuses") or {}).items()
+               if (v or {}).get("board") == "shipped"} or _SHIPPED_STATUSES
+    points = {t["key"]: t["merit"] for t in meta.get("types") or []
+              if t.get("key") and isinstance(t.get("merit"), int)} or _MERIT_POINTS
+
+    rows = []
+    for name, rec in ideas.items():
+        # Only a player with a page: admin/DM accounts own no published
+        # character, so this is what keeps them off the board here too.
+        if name not in state._PLAYER_SLUGS:
+            continue
+        row = {"name": name, "merit": 0, "Defect": 0, "Exploit": 0,
+               "Enhancement": 0}
+        for idea in rec.get("submitted") or []:
+            if idea.get("status") not in shipped:
+                continue
+            when = _idea_date(idea)
+            if until is not None and when is not None and when >= until:
+                continue
+            kind = idea.get("type") or "Enhancement"
+            if kind in row:
+                row[kind] += 1
+            row["merit"] += points.get(kind, 0)
+        rows.append(row)
+    return rows
+
+
 def _winners(rows: list[dict], key: str) -> list[dict]:
     """Every row tied for the highest value, or [] when nobody scores."""
     best = max((r.get(key) or 0 for r in rows), default=0)
@@ -75,11 +176,16 @@ def _winners(rows: list[dict], key: str) -> list[dict]:
                   key=lambda r: r["name"].lower())
 
 
-def compute_achievements() -> list[dict]:
+def compute_achievements(until: date | None = None) -> list[dict]:
     """Resolve every award to its winners, once.
 
     Kept separate from rendering because the players index needs the per-player
     medal count, and recomputing it there would let the two disagree.
+
+    ``until`` is the freeze date: awards built from dated events (today, the
+    roadmap awards) count only what happened strictly before it. The live board
+    passes nothing. Character and player awards have no history to cut, so they
+    are the same either way -- see the module docstring.
     """
     characters = dedupe(state._CHARACTERS)
     players = state._PLAYERS
@@ -98,6 +204,16 @@ def compute_achievements() -> list[dict]:
             out.append({"id": aid, "title": title, "blurb": blurb,
                         "kind": "player", "key": key, "fmt": fmt,
                         "winners": winners})
+
+    roadmap_rows = _roadmap_rows(until)
+    for aid, title, blurb, kind, unit in ROADMAP_AWARDS:
+        key = kind or "merit"
+        winners = _winners(roadmap_rows, key)
+        if winners:
+            out.append({"id": aid, "title": title, "blurb": blurb,
+                        "kind": "roadmap", "key": key,
+                        "fmt": (lambda u: lambda v: f"{v:,} {u}")(unit),
+                        "winners": winners})
     return out
 
 
@@ -111,10 +227,65 @@ def achievement_counts(awards: list[dict]) -> dict[str, int]:
     counts: dict[str, int] = {}
     for award in awards:
         for w in award["winners"]:
-            name = w["name"] if award["kind"] == "player" else w["player"]
+            name = w["name"] if award["kind"] != "character" else w["player"]
             if name:
                 counts[name] = counts.get(name, 0) + 1
     return counts
+
+
+# --------------------------------------------------------------------------- #
+# Rendering (shared by the live board and every frozen one)
+# --------------------------------------------------------------------------- #
+
+_KIND_TAG = {"character": "character award", "player": "player award",
+             "roadmap": "roadmap award"}
+
+
+def _card(ctx: PageCtx, award: dict, lines: list[str]) -> str:
+    n = len(lines)
+    tie = (f' <small class="muted">({n}-way tie)</small>' if n > 1 else "")
+    tag = _KIND_TAG.get(award["kind"], "award")
+    return (f'<div class="card" id="{E(award["id"])}">'
+            f"<h2>{E(award['title'])}{tie}</h2>"
+            f'<p class="muted">{E(award["blurb"])} '
+            f'<span class="tag">{tag}</span></p>'
+            f"<ul>{''.join(lines)}</ul></div>")
+
+
+def _character_href(ctx: PageCtx, slug: str) -> str:
+    return ctx.dir_url("characters") + f"{slug}.html"
+
+
+def _sidebar_rows(ctx: PageCtx, awards: list[dict], current: str) -> list[str]:
+    rows = ['<div class="toc-group-heading">Players</div>']
+    if state._ONLINE_API:
+        rows.append(
+            f'<div><a href="{E(ctx.url("characters/online.html"))}">'
+            "Who&#x27;s Online</a></div>")
+    rows += [
+        f'<div><a href="{E(ctx.url("players/index.html"))}">Players</a></div>',
+        f'<div><a href="{E(ctx.url("characters/index.html"))}">Characters</a></div>',
+        f'<div><a href="{E(ctx.url("characters/leaderboards.html"))}">Leaderboards</a></div>',
+    ]
+    if current != "live" and state._ACHIEVEMENTS:
+        rows.append(f'<div><a href="{E(ctx.url("players/achievements.html"))}">'
+                    "Hall of Fame</a></div>")
+    rows.append('<div class="toc-group-heading">Awards</div>')
+    rows += [f'<div><a href="#{E(a["id"])}">{E(a["title"])}</a></div>'
+             for a in awards]
+    others = [f for f in state._HOF_SNAPSHOTS if f["label"] != current]
+    if others:
+        rows.append('<div class="toc-group-heading">Frozen standings</div>')
+        rows += [f'<div><a href="{E(ctx.url(frozen_page(f["label"])))}">'
+                 f"{E(_long_date(f['freeze_date']))}</a></div>" for f in others]
+    return rows
+
+
+def _long_date(iso: str) -> str:
+    try:
+        return date.fromisoformat(iso).strftime("%B %-d, %Y")
+    except (TypeError, ValueError):
+        return str(iso)
 
 
 def render_achievements(out) -> None:
@@ -123,54 +294,211 @@ def render_achievements(out) -> None:
         return
     ctx = PageCtx("players/achievements.html")
 
-    cards, toc = [], []
+    cards = []
     for award in awards:
-        toc.append(f'<div><a href="#{award["id"]}">{E(award["title"])}</a></div>')
         lines = []
         for w in award["winners"]:
-            if award["kind"] == "player":
+            if award["kind"] != "character":
                 who = player_link(ctx, w["name"])
                 by = ""
             else:
-                href = ctx.dir_url("characters") + f"{w['slug']}.html"
-                who = f'<a href="{E(href)}">{E(w["name"])}</a>'
+                who = (f'<a href="{E(_character_href(ctx, w["slug"]))}">'
+                       f'{E(w["name"])}</a>')
                 by = (f' <span class="muted">— {player_link(ctx, w["player"])}</span>'
                       if w["player"] else "")
             lines.append(
                 f"<li>{who}{by} <b>{E(award['fmt'](w[award['key']]))}</b></li>")
+        cards.append(_card(ctx, award, lines))
 
-        tie = (f' <small class="muted">({len(award["winners"])}-way tie)</small>'
-               if len(award["winners"]) > 1 else "")
-        kind = ("player" if award["kind"] == "player" else "character")
-        cards.append(
-            f'<div class="card" id="{award["id"]}">'
-            f"<h2>{E(award['title'])}{tie}</h2>"
-            f'<p class="muted">{E(award["blurb"])} '
-            f'<span class="tag">{kind} award</span></p>'
-            f"<ul>{''.join(lines)}</ul></div>"
-        )
-
-    sidebar_rows = ['<div class="toc-group-heading">Players</div>']
-    if state._ONLINE_API:
-        sidebar_rows.append(
-            f'<div><a href="{E(ctx.url("characters/online.html"))}">'
-            "Who&#x27;s Online</a></div>")
-    sidebar_rows += [
-        f'<div><a href="{E(ctx.url("players/index.html"))}">Players</a></div>',
-        f'<div><a href="{E(ctx.url("characters/index.html"))}">Characters</a></div>',
-        f'<div><a href="{E(ctx.url("characters/leaderboards.html"))}">Leaderboards</a></div>',
-        '<div class="toc-group-heading">Awards</div>',
-        *toc,
-    ]
-
-    n_players = sum(1 for a in awards if a["kind"] == "player")
+    n_char = sum(1 for a in awards if a["kind"] == "character")
+    n_player = sum(1 for a in awards if a["kind"] == "player")
+    n_roadmap = sum(1 for a in awards if a["kind"] == "roadmap")
+    roadmap_note = (f" {n_roadmap} credit the ideas a player reported that "
+                    "shipped." if n_roadmap else "")
+    frozen = ""
+    if state._HOF_SNAPSHOTS:
+        items = "".join(
+            f'<li><a href="{E(ctx.url(frozen_page(f["label"])))}">Final standings '
+            f"as of {E(_long_date(f['freeze_date']))}</a></li>"
+            for f in state._HOF_SNAPSHOTS)
+        frozen = ('<div class="card" id="frozen-standings"><h2>Frozen standings</h2>'
+                  '<p class="muted">The board as it stood on a given day, kept '
+                  "unchanged while this one moves on.</p>"
+                  f"<ul>{items}</ul></div>")
     body = [
         "<h1>Hall of Fame</h1>",
         f"<p>{len(awards)} awards, recomputed every time the wiki is rebuilt. "
-        f"{len(awards) - n_players} go to a single character; {n_players} are "
-        "averaged across everything a player has built. Admin and DM characters "
-        "are not eligible.</p>",
+        f"{n_char} go to a single character; {n_player} are "
+        f"averaged across everything a player has built.{roadmap_note} Admin "
+        "and DM characters are not eligible.</p>",
+        frozen,
         *cards,
     ]
     write_page(out, ctx, "Hall of Fame",
-               items_layout(toc_sidebar(sidebar_rows), "\n".join(body)))
+               items_layout(toc_sidebar(_sidebar_rows(ctx, awards, "live")),
+                            "\n".join(b for b in body if b)))
+
+
+# --------------------------------------------------------------------------- #
+# Frozen standings
+# --------------------------------------------------------------------------- #
+
+FROZEN_VERSION = 1
+
+# A label becomes a filename (hall-of-fame/<label>.json) and a page name
+# (players/hall-of-fame-<label>.html), so it is held to a plain slug.
+LABEL_RE = re.compile(r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+
+
+def frozen_page(label: str) -> str:
+    """Output-root-relative path of one frozen board."""
+    return f"players/hall-of-fame-{label}.html"
+
+
+def _plain(v):
+    """A value as JSON can hold it -- awards are ints and floats today."""
+    if isinstance(v, (int, float, str)) or v is None:
+        return v
+    return str(v)
+
+
+def freeze_achievements(awards: list[dict], label: str, freeze_date: date,
+                        built_at: datetime) -> dict:
+    """The JSON record of one frozen board.
+
+    Built field by field from an allowlist rather than by copying the award
+    dicts: a character winner IS a full character record, which carries the
+    internal ``_cdkey`` join key and the character's ``uuid``. Neither may ever
+    reach this file -- it is committed and published -- so only the public
+    display fields are named here: the award, the winner's name, the owning
+    player's display name, the value and its formatted text.
+    """
+    out_awards = []
+    for a in awards:
+        winners = []
+        for w in a["winners"]:
+            entry = {"name": w["name"]}
+            if a["kind"] == "character":
+                entry["player"] = w.get("player") or ""
+            entry["value"] = _plain(w.get(a["key"]))
+            entry["display"] = a["fmt"](w.get(a["key"]))
+            winners.append(entry)
+        out_awards.append({"id": a["id"], "title": a["title"],
+                           "blurb": a["blurb"], "kind": a["kind"],
+                           "winners": winners})
+    return {
+        "version": FROZEN_VERSION,
+        "label": label,
+        "freeze_date": freeze_date.isoformat(),
+        "built_at": built_at.isoformat(timespec="seconds"),
+        "awards": out_awards,
+    }
+
+
+def write_frozen(doc: dict, directory: Path, overwrite: bool = False) -> Path:
+    """Write one frozen board; refuse to replace an existing one unless told.
+
+    A freeze is a historic record: re-running a build with the same label a
+    month later must not quietly rewrite the season's final standings.
+    """
+    path = Path(directory) / f"{doc['label']}.json"
+    if path.exists() and not overwrite:
+        raise FileExistsError(path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(doc, indent=1, ensure_ascii=False) + "\n",
+                    encoding="utf-8")
+    return path
+
+
+def load_frozen(directory: Path) -> list[dict]:
+    """Every readable frozen board in ``directory``, newest freeze first.
+
+    A file that does not parse, or whose label is not its own filename, is
+    warned about and skipped: one bad file costs its page, never the build.
+    """
+    d = Path(directory)
+    if not d.is_dir():
+        return []
+    docs = []
+    for f in sorted(d.glob("*.json")):
+        try:
+            doc = json.loads(f.read_text(encoding="utf-8"))
+        except (OSError, ValueError) as exc:
+            print(f"[nwn-wiki] warn: hall of fame: cannot read {f}: {exc}",
+                  file=sys.stderr)
+            continue
+        label = doc.get("label") if isinstance(doc, dict) else None
+        ok = (isinstance(label, str) and LABEL_RE.match(label)
+              and label == f.stem and isinstance(doc.get("awards"), list))
+        try:
+            date.fromisoformat(str(doc.get("freeze_date")))
+        except (AttributeError, ValueError):
+            ok = False
+        if not ok:
+            print(f"[nwn-wiki] warn: hall of fame: {f} is not a frozen board "
+                  "(label must match the filename, freeze_date must be ISO); "
+                  "skipped", file=sys.stderr)
+            continue
+        docs.append(doc)
+    docs.sort(key=lambda x: (x["freeze_date"], x["label"]), reverse=True)
+    return docs
+
+
+def _frozen_char_link(ctx: PageCtx, name: str, player: str) -> str:
+    """Link a frozen character winner to its page while that page exists.
+
+    The JSON carries no slug (a slug can hold a uuid fragment), so it is looked
+    up by name + player in this build's records -- and only an unambiguous match
+    links. Once a season's characters are gone the name is shown plain.
+    """
+    hits = [r for r in state._CHARACTERS
+            if r.get("name") == name and (r.get("player") or "") == player]
+    if len({r.get("slug") for r in hits}) == 1 and hits[0].get("slug"):
+        return f'<a href="{E(_character_href(ctx, hits[0]["slug"]))}">{E(name)}</a>'
+    return E(name)
+
+
+def render_frozen_achievements(out) -> None:
+    """players/hall-of-fame-<label>.html for every frozen board, from JSON only."""
+    for doc in state._HOF_SNAPSHOTS:
+        ctx = PageCtx(frozen_page(doc["label"]))
+        awards = [a for a in doc.get("awards") or []
+                  if isinstance(a, dict) and a.get("winners")]
+        cards = []
+        for a in awards:
+            lines = []
+            for w in a["winners"]:
+                if a.get("kind") == "character":
+                    who = _frozen_char_link(ctx, w.get("name") or "",
+                                            w.get("player") or "")
+                    by = (f' <span class="muted">— '
+                          f'{player_link(ctx, w["player"])}</span>'
+                          if w.get("player") else "")
+                else:
+                    who, by = player_link(ctx, w.get("name") or ""), ""
+                lines.append(f"<li>{who}{by} <b>{E(w.get('display') or '')}</b></li>")
+            cards.append(_card(ctx, {"id": a.get("id") or "",
+                                     "title": a.get("title") or "",
+                                     "blurb": a.get("blurb") or "",
+                                     "kind": a.get("kind") or ""}, lines))
+
+        when = _long_date(doc["freeze_date"])
+        built = str(doc.get("built_at") or "")
+        built_txt = _long_date(built[:10]) if built else "an unrecorded date"
+        has_roadmap = any(a.get("kind") == "roadmap" for a in awards)
+        roadmap_note = (" Roadmap awards count only ideas dated before "
+                        f"{E(when)}." if has_roadmap else "")
+        live = (f' The <a href="{E(ctx.url("players/achievements.html"))}">'
+                "live Hall of Fame</a> is recomputed every time the wiki is "
+                "rebuilt." if state._ACHIEVEMENTS else "")
+        body = [
+            f"<h1>Hall of Fame — final standings as of {E(when)}</h1>",
+            f"<p>These standings were frozen on {E(built_txt)} and do not "
+            "change. Character and player awards are the characters as they "
+            f"stood when the freeze was taken.{roadmap_note}{live}</p>",
+            *cards,
+        ]
+        write_page(out, ctx, f"Hall of Fame — {when}",
+                   items_layout(toc_sidebar(_sidebar_rows(ctx, awards,
+                                                          doc["label"])),
+                                "\n".join(body)))

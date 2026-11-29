@@ -82,6 +82,13 @@ _PLAYER_SLUGS: dict[str, str] = {}
 _ACHIEVEMENTS: list[dict] = []
 _PLAYER_ACHIEVEMENTS: dict[str, int] = {}   # player name -> awards held
 
+# Frozen Hall of Fame boards (--hof-snapshots DIR, render.achievements.
+# load_frozen), newest freeze first. Each is the committed JSON record itself
+# ({"label","freeze_date","built_at","awards"}), so its page renders with no
+# vault behind it. nwn-wiki-activity only needs the label + date to link them
+# from the live board, and reads those from .players-data.json.
+_HOF_SNAPSHOTS: list[dict] = []
+
 # Blueprint resrefs that actually have an item page in this build, so a
 # character's equipped gear links only where the target exists -- crafted or
 # renamed gear can name a blueprint the wiki does not ship.

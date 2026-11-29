@@ -1456,6 +1456,39 @@ in the alias table is only ever a lookup *into* the roster and never a name out
 of it, so an alias pointing at an account that has not played this season leaves
 the idea uncredited instead of putting a key on a page.
 
+With `--roadmap-credits` the Hall of Fame also gains four **roadmap awards**
+(Season 1's names): *Most Merit Earned* (shipped ideas weighted by each type's
+`merit` in the sidecar), *Chief Bug Hunter*, *White Hat* and *Chief Architect*
+(shipped defects / exploits / enhancements). "Shipped" is every status whose
+`board` is `shipped`. Only a player with a player page can win one, which keeps
+admin accounts off the board.
+
+##### Archived seasons and frozen Hall of Fame boards
+
+- `--players-snapshot PATH` — after a build with a live vault the character
+  records are written here (CD keys stripped); when the vault is gone the file is
+  read **instead**, and the restored records go through the same steps as a live
+  build: player pages, per-player sessions, idea credit and the Hall of Fame.
+- `--hof-freeze LABEL --hof-freeze-date YYYY-MM-DD [--hof-freeze-overwrite]` —
+  freeze this build's Hall of Fame to `LABEL.json` in `--hof-snapshots DIR` (or
+  in `hall-of-fame/` beside `--players-snapshot`). `LABEL` is a slug
+  (`[a-z0-9-]`). The file holds only display data — award id, title, blurb,
+  winners' character and player names, the value and its formatted text, the
+  freeze date and the build timestamp (`built_at`); no CD key, account id or
+  UUID. An existing file is never replaced without `--hof-freeze-overwrite`: a
+  freeze is a historic record. Bad arguments fail before the build starts.
+- **What the freeze date cuts.** Roadmap awards count only ideas dated strictly
+  **before** the freeze date (Season 1's `SEASON1_END` rule), so they stay
+  reproducible. Character and player awards come from the `.bic` files as they
+  are *now* — there is no history to cut — so **run the freeze on the day**; the
+  page prints both the freeze date and when the freeze was taken.
+- `--hof-snapshots DIR` — render every `DIR/*.json` as
+  `players/hall-of-fame-LABEL.html` ("final standings as of …"), from the JSON
+  alone, and link them from the live Hall of Fame (whose wording stays
+  "recomputed every time the wiki is rebuilt"). A character winner links to its
+  page only while this build has an unambiguous match for it.
+  `nwn-wiki-activity` keeps the links via `.players-data.json`.
+
 #### Bestiary kill stats (live DB integration)
 
 When a module ships the bestiary kill-tracking system — detected by the presence

@@ -295,7 +295,8 @@ _INTERNAL_FIELDS = ("_cdkey",)
 _DATE_FIELDS = ("last_seen", "last_kill")
 
 
-def save_snapshot(records: list[dict], path: "Path") -> None:
+def save_snapshot(records: list[dict], path: "Path",
+                  playtime_since: str = "") -> None:
     """Freeze the built records to JSON, minus the internal join keys.
 
     An archived season's vault and campaign DBs live outside the repo, under a
@@ -312,8 +313,12 @@ def save_snapshot(records: list[dict], path: "Path") -> None:
             r[f] = r[f].isoformat() if r.get(f) else None
         out.append(r)
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(json.dumps({"version": 1, "characters": out}, indent=1),
-                    encoding="utf-8")
+    doc = {"version": 1, "characters": out}
+    # When per-character play-time tracking began: the character pages print it
+    # beside every hours figure, and a restored build has no playtimedb to ask.
+    if playtime_since:
+        doc["playtime_since"] = playtime_since
+    path.write_text(json.dumps(doc, indent=1), encoding="utf-8")
 
 
 def load_snapshot(path: "Path") -> list[dict]:
@@ -330,6 +335,15 @@ def load_snapshot(path: "Path") -> list[dict]:
         # key that was deliberately stripped.
         r.setdefault("_cdkey", "")
     return records
+
+
+def snapshot_playtime_since(path: "Path") -> str:
+    """The play-time tracking start a snapshot recorded, or "" when none."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return ""
+    return str(data.get("playtime_since") or "") if isinstance(data, dict) else ""
 
 
 # --------------------------------------------------------------------------- #

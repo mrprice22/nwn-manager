@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import sys
 import time
-from datetime import datetime
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
@@ -91,9 +91,14 @@ from nwn_wiki.render.conversations import (
     render_conversation_page,
     render_conversations_index,
 )
-from nwn_wiki.render.achievements import (achievement_counts,
+from nwn_wiki.render.achievements import (LABEL_RE as HOF_LABEL_RE,
+                                          achievement_counts,
                                           compute_achievements,
-                                          render_achievements)
+                                          freeze_achievements,
+                                          load_frozen as load_frozen_hof,
+                                          render_achievements,
+                                          render_frozen_achievements,
+                                          write_frozen as write_frozen_hof)
 from nwn_wiki.render.characters import (
     render_character_index,
     render_character_pages,
@@ -333,6 +338,32 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "the vault is gone it is read INSTEAD, so a finished "
                          "season's pages stay rebuildable after its NWN_HOME_DIR "
                          "is cleaned. Commit it: CD keys are stripped on write.")
+    ap.add_argument("--hof-freeze", default=None, dest="hof_freeze",
+                    metavar="LABEL",
+                    help="Freeze this build's Hall of Fame as a historic record: "
+                         "write LABEL.json (award, title, winners' display "
+                         "names, values -- no CD keys or UUIDs) into "
+                         "--hof-snapshots DIR, or into hall-of-fame/ beside "
+                         "--players-snapshot when that is not given. LABEL is a "
+                         "slug ([a-z0-9-]). Needs --hof-freeze-date. Character "
+                         "awards are read from the characters as they are NOW, "
+                         "so run the freeze on the day; roadmap awards count "
+                         "only ideas dated before the freeze date. Refuses to "
+                         "replace an existing file unless --hof-freeze-overwrite.")
+    ap.add_argument("--hof-freeze-date", default=None, dest="hof_freeze_date",
+                    metavar="YYYY-MM-DD",
+                    help="The date a --hof-freeze stands as of (exclusive "
+                         "cutoff for dated awards, e.g. the next season's "
+                         "go-live day).")
+    ap.add_argument("--hof-freeze-overwrite", action="store_true",
+                    dest="hof_freeze_overwrite",
+                    help="Allow --hof-freeze to replace an existing frozen file.")
+    ap.add_argument("--hof-snapshots", default=None, dest="hof_snapshots",
+                    metavar="DIR",
+                    help="Directory of frozen Hall of Fame files "
+                         "(hall-of-fame/*.json). Each renders as "
+                         "players/hall-of-fame-LABEL.html from the JSON alone "
+                         "and is linked from the live Hall of Fame.")
     ap.add_argument("--online-api", default="", dest="online_api", metavar="URL",
                     help="URL the Who's Online page polls for the live roster "
                          "(e.g. /api/online). Set only on the realm whose worker "
@@ -434,7 +465,82 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "because it simulates every creature against every "
                          "attainable item; normal runs instead compare an input "
                          "fingerprint and warn when the existing report is stale.")
-    return ap.parse_args(argv)
+    args = ap.parse_args(argv)
+    _check_hof_freeze_args(ap, args)
+    return args
+
+
+def _hof_freeze_dir(args: argparse.Namespace) -> Path | None:
+    """Where --hof-freeze writes: --hof-snapshots, else beside the snapshot."""
+    if args.hof_snapshots:
+        return Path(args.hof_snapshots).expanduser()
+    if args.players_snapshot:
+        return Path(args.players_snapshot).expanduser().parent / "hall-of-fame"
+    return None
+
+
+def _check_hof_freeze_args(ap: argparse.ArgumentParser,
+                           args: argparse.Namespace) -> None:
+    """Fail a bad freeze request BEFORE the multi-minute build, not after it."""
+    args.hof_freeze_until = None
+    if not args.hof_freeze:
+        if args.hof_freeze_date or args.hof_freeze_overwrite:
+            ap.error("--hof-freeze-date / --hof-freeze-overwrite need --hof-freeze")
+        return
+    if not HOF_LABEL_RE.match(args.hof_freeze):
+        ap.error(f"--hof-freeze {args.hof_freeze!r}: the label must be a slug "
+                 "of lowercase letters, digits and single hyphens")
+    if not args.hof_freeze_date:
+        ap.error("--hof-freeze needs --hof-freeze-date YYYY-MM-DD")
+    try:
+        args.hof_freeze_until = date.fromisoformat(args.hof_freeze_date)
+    except ValueError:
+        ap.error(f"--hof-freeze-date {args.hof_freeze_date!r} is not YYYY-MM-DD")
+    target = _hof_freeze_dir(args)
+    if target is None:
+        ap.error("--hof-freeze needs somewhere to write: pass --hof-snapshots "
+                 "DIR or --players-snapshot PATH")
+    existing = target / f"{args.hof_freeze}.json"
+    if existing.exists() and not args.hof_freeze_overwrite:
+        ap.error(f"{existing} already exists; a freeze is a historic record "
+                 "(pass --hof-freeze-overwrite to replace it)")
+
+
+def _freeze_hall_of_fame(args: argparse.Namespace) -> None:
+    """--hof-freeze: resolve the board as of the freeze date and write it.
+
+    The live board (state._ACHIEVEMENTS) is left alone: it has no cutoff, and
+    the freeze is resolved separately so the two can differ by exactly the
+    dated awards and nothing else.
+    """
+    if not args.hof_freeze:
+        return
+    awards = compute_achievements(until=args.hof_freeze_until)
+    if not awards:
+        print("[nwn-wiki] warn: --hof-freeze: no Hall of Fame awards in this "
+              "build (no character records?); nothing frozen", file=sys.stderr)
+        return
+    doc = freeze_achievements(awards, args.hof_freeze, args.hof_freeze_until,
+                              datetime.now().astimezone())
+    try:
+        path = write_frozen_hof(doc, _hof_freeze_dir(args),
+                                overwrite=args.hof_freeze_overwrite)
+    except FileExistsError as exc:
+        # Checked at startup; only a file that appeared during the build lands here.
+        print(f"[nwn-wiki] warn: --hof-freeze: {exc} appeared during the build; "
+              "left as it is", file=sys.stderr)
+        return
+    print(f"[nwn-wiki] hall of fame: froze {len(awards)} award(s) as of "
+          f"{args.hof_freeze_date} to {path}")
+
+
+def _load_hof_snapshots(args: argparse.Namespace) -> None:
+    """--hof-snapshots: every frozen board, rendered later by _render_pages."""
+    state._HOF_SNAPSHOTS = (load_frozen_hof(Path(args.hof_snapshots).expanduser())
+                            if args.hof_snapshots else [])
+    if state._HOF_SNAPSHOTS:
+        print(f"[nwn-wiki] hall of fame: {len(state._HOF_SNAPSHOTS)} frozen "
+              "board(s) to render")
 
 
 # ---------------------------------------------------------------------------
@@ -934,6 +1040,12 @@ def _load_players(args: argparse.Namespace, activity: dict | None) -> None:
     Kills and the creature catalogue come from the same campaign DB the bestiary
     already reads, and sessions from the same cache the activity page maintains,
     so the Players pages can never disagree with Top Killers or Player Activity.
+
+    An archived season whose vault is gone renders from --players-snapshot
+    instead. The restored records go through exactly the same downstream steps
+    as freshly built ones -- player pages, sessions, roadmap credit, the Hall of
+    Fame -- because a snapshot that brought back only the character list would
+    silently drop everything built on top of it.
     """
     # Independent of the vault: a realm can serve a live roster without having
     # its character pages built, and vice versa.
@@ -944,54 +1056,57 @@ def _load_players(args: argparse.Namespace, activity: dict | None) -> None:
 
     snapshot = (Path(args.players_snapshot).expanduser()
                 if args.players_snapshot else None)
+    have_snapshot = bool(snapshot and snapshot.is_file())
 
-    if not args.vault_dir:
-        # No live vault. An archived season still has pages to render if a
-        # previous build froze its records; anything else genuinely has no
-        # Players section.
-        if snapshot and snapshot.is_file():
-            state._CHARACTERS = model.load_snapshot(snapshot)
-            print(f"[nwn-wiki] players: {len(state._CHARACTERS)} character(s) "
-                  f"from the frozen snapshot {snapshot}")
-        return
-
-    vault = Path(args.vault_dir).expanduser()
-    if not vault.is_dir():
-        if snapshot and snapshot.is_file():
-            state._CHARACTERS = model.load_snapshot(snapshot)
-            print(f"[nwn-wiki] players: --vault-dir {vault} is gone; rendering "
-                  f"{len(state._CHARACTERS)} character(s) from {snapshot}",
-                  file=sys.stderr)
+    # -- 1. the live vault, when there is one ------------------------------ #
+    chars: list[dict] = []
+    cache_path: Path | None = None
+    if args.vault_dir:
+        vault = Path(args.vault_dir).expanduser()
+        if not vault.is_dir():
+            if have_snapshot:
+                print(f"[nwn-wiki] players: --vault-dir {vault} is gone; "
+                      f"rendering from {snapshot}", file=sys.stderr)
+            else:
+                print(f"[nwn-wiki] warn: --vault-dir {vault} is not a directory; "
+                      "skipping the Players section", file=sys.stderr)
+                return
         else:
-            print(f"[nwn-wiki] warn: --vault-dir {vault} is not a directory; "
-                  "skipping the Players section", file=sys.stderr)
+            # Must resolve to the SAME file nwn-wiki-activity picks, or the full
+            # build and the on-empty refresh each pay the ~18s cold parse
+            # instead of sharing one warm cache. Both derive it from the
+            # activity cache, whose own default is <first log-dir>/
+            # activity-sessions.json.
+            if args.vault_cache:
+                cache_path = Path(args.vault_cache).expanduser()
+            elif args.activity_cache:
+                cache_path = Path(args.activity_cache).expanduser().with_name(
+                    "vault-characters.json")
+            elif args.log_dirs:
+                cache_path = (Path(args.log_dirs[0]).expanduser()
+                              / "vault-characters.json")
+            else:
+                cache_path = vault.parent / "vault-characters.json"
+            chars = bicreader.load_vault(vault, cache_path=cache_path)
+            if not chars:
+                if not have_snapshot:
+                    print(f"[nwn-wiki] warn: no characters parsed from {vault}",
+                          file=sys.stderr)
+                    return
+                print(f"[nwn-wiki] players: no characters parsed from {vault}; "
+                      f"rendering from {snapshot}", file=sys.stderr)
+    elif not have_snapshot:
+        # No live vault and nothing frozen: genuinely no Players section.
         return
 
-    # Must resolve to the SAME file nwn-wiki-activity picks, or the full build
-    # and the on-empty refresh each pay the ~18s cold parse instead of sharing
-    # one warm cache. Both derive it from the activity cache, whose own default
-    # is <first log-dir>/activity-sessions.json.
-    if args.vault_cache:
-        cache_path = Path(args.vault_cache).expanduser()
-    elif args.activity_cache:
-        cache_path = Path(args.activity_cache).expanduser().with_name(
-            "vault-characters.json")
-    elif args.log_dirs:
-        cache_path = Path(args.log_dirs[0]).expanduser() / "vault-characters.json"
-    else:
-        cache_path = vault.parent / "vault-characters.json"
-
-    chars = bicreader.load_vault(vault, cache_path=cache_path)
-    if not chars:
-        print(f"[nwn-wiki] warn: no characters parsed from {vault}", file=sys.stderr)
-        return
-
+    # -- 2. the campaign DBs (both paths: admin exclusion applies to both) -- #
     kills: list[dict] = []
     catalogue: dict = {}
     admin_cdkeys: set[str] = set()
     dummy_runs: dict = {}
     playtime: dict = {}
     playtime_daily: dict = {}
+    state._PLAYTIME_SINCE = ""
     if args.db_dir:
         db_dir = Path(args.db_dir).expanduser()
         bes = sources.open_ro(db_dir / "bestiarydb.sqlite3")
@@ -1021,19 +1136,36 @@ def _load_players(args: argparse.Namespace, activity: dict | None) -> None:
     # Account merges stay per-project and unwired (the roster merges nothing by
     # default); the roadmap aliases are the one curated table a project can now
     # hand us, because a roadmap name is hand-typed and often unresolvable
-    # without a human saying who it is.
+    # without a human saying who it is. A restored build still has its session
+    # log, so the roster -- and with it player sessions and roadmap credit --
+    # is rebuilt the same way; only the vault half of it is missing.
     identity.configure(roadmap_aliases=roadmap.load_aliases(args.player_aliases))
     roster = identity.build_roster(sessions, kills, chars)
     if roster.unmatched:
         print(f"[nwn-wiki] players: {len(roster.unmatched)} playerid(s) could not "
               f"be matched to an account", file=sys.stderr)
 
-    state._CHARACTERS = model.build_records(chars, kills, sessions, roster,
-                                            catalogue,
-                                            exclude_cdkeys=admin_cdkeys,
-                                            dummy_runs=dummy_runs,
-                                            playtime=playtime,
-                                            playtime_daily=playtime_daily)
+    # -- 3. the records: built fresh, or restored from the frozen snapshot --- #
+    restored = not chars
+    if restored:
+        state._CHARACTERS = model.load_snapshot(snapshot)
+        if not state._CHARACTERS:
+            print(f"[nwn-wiki] warn: the frozen snapshot {snapshot} holds no "
+                  "characters; skipping the Players section", file=sys.stderr)
+            return
+        # The snapshot's own record of when tracking began beats the live DB:
+        # it is the figure the frozen hours were counted from.
+        state._PLAYTIME_SINCE = (model.snapshot_playtime_since(snapshot)
+                                 or state._PLAYTIME_SINCE)
+    else:
+        state._CHARACTERS = model.build_records(chars, kills, sessions, roster,
+                                                catalogue,
+                                                exclude_cdkeys=admin_cdkeys,
+                                                dummy_runs=dummy_runs,
+                                                playtime=playtime,
+                                                playtime_daily=playtime_daily)
+
+    # -- 4. everything built on the records: identical for both paths ------- #
     state._PLAYERS = model.build_players(state._CHARACTERS)
     state._PLAYER_SLUGS = {p["name"]: p["slug"] for p in state._PLAYERS}
     state._PLAYER_SESSIONS = model.player_sessions(sessions, roster,
@@ -1044,6 +1176,13 @@ def _load_players(args: argparse.Namespace, activity: dict | None) -> None:
     state._PLAYER_ACHIEVEMENTS = achievement_counts(state._ACHIEVEMENTS)
 
     named = sum(1 for r in state._CHARACTERS if r["player"])
+    if restored:
+        print(f"[nwn-wiki] players: {len(state._CHARACTERS)} character(s) from "
+              f"the frozen snapshot {snapshot}, {named} with a player name, "
+              f"{len(state._PLAYERS)} player page(s), "
+              f"{len(state._ACHIEVEMENTS)} Hall of Fame award(s)")
+        return
+
     dropped = len(chars) - len(state._CHARACTERS)
     admin_note = (f", {dropped} admin-owned character(s) excluded"
                   if dropped else "")
@@ -1053,7 +1192,8 @@ def _load_players(args: argparse.Namespace, activity: dict | None) -> None:
           f"(cache: {cache_path})")
 
     if snapshot:
-        model.save_snapshot(state._CHARACTERS, snapshot)
+        model.save_snapshot(state._CHARACTERS, snapshot,
+                            playtime_since=state._PLAYTIME_SINCE)
         print(f"[nwn-wiki] players: froze records to {snapshot}")
 
 
@@ -1165,6 +1305,11 @@ def _render_pages(db: Db, src: Path, out: Path, title: str,
             "version": 1,
             "item_names": state._ITEM_NAMES,
             "max_ability_bonus": state._MAX_ABILITY_BONUS,
+            # Label + date only: enough for nwn-wiki-activity to keep linking
+            # the frozen boards from the live Hall of Fame it re-renders.
+            "hof_snapshots": [{"label": d["label"],
+                               "freeze_date": d["freeze_date"]}
+                              for d in state._HOF_SNAPSHOTS],
         }), encoding="utf-8")
     except OSError as exc:
         print(f"[nwn-wiki] warn: could not write .players-data.json: {exc}",
@@ -1176,6 +1321,7 @@ def _render_pages(db: Db, src: Path, out: Path, title: str,
     render_players_index(out)
     render_player_pages(out)
     render_achievements(out)
+    render_frozen_achievements(out)
     state._current_context = ""
     for can_rr in db.canonical_creatures:
         state._current_context = f"creature:{can_rr} ({db.canonical_creature_name(can_rr)})"
@@ -1342,6 +1488,8 @@ def main() -> int:
     activity = _parse_activity_logs(args)
     _load_bestiary(db, args, activity)
     _load_players(args, activity)
+    _freeze_hall_of_fame(args)
+    _load_hof_snapshots(args)
     season_trends = _load_season_trends(args)
     _freeze_site_chrome(db, src, out)
     if season_trends:

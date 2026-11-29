@@ -151,6 +151,11 @@ def _render_player_pages(wiki, args, activity: dict, out: "Path",
         _pd = json.loads((out / ".players-data.json").read_text(encoding="utf-8"))
         state._ITEM_NAMES = _pd.get("item_names") or {}
         state._MAX_ABILITY_BONUS = int(_pd.get("max_ability_bonus") or 12)
+        # The frozen Hall of Fame boards the last full build rendered: this
+        # pass re-renders the live board, and must keep linking them.
+        state._HOF_SNAPSHOTS = [
+            d for d in (_pd.get("hof_snapshots") or [])
+            if isinstance(d, dict) and d.get("label") and d.get("freeze_date")]
     except (OSError, ValueError, TypeError):
         # Names and the ability cap both come from the module DB, which this
         # pass does not have. Rendering without them would silently disagree
