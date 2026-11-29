@@ -3,26 +3,29 @@
 Every other page on the wiki is deliberately scoped to ONE season -- the build's
 ``--log-dir`` / ``--db-dir`` decide whose numbers it shows, and the project's
 refresh script refuses to guess them. This page is the one exception, and it is
-opt-in: the build is handed a ``--season-trends`` config naming each season's
-data, and lines the seasons up by **week since launch** so "how was week 6 of
-season 2 against week 6 of season 1" is a glance rather than two browser tabs.
+opt-in: the build is handed the season registry (``--seasons``, see
+:mod:`nwn_wiki.seasons`) and lines the seasons up by **week since launch** so
+"how was week 6 of season 2 against week 6 of season 1" is a glance rather than
+two browser tabs. Only real seasons are charted -- a ``role: test`` entry (the
+dev realm) is skipped, its sessions being the admin's.
 
-Config (JSON)::
+The registry entry fields this page reads::
 
-    {"seasons": [
-      {"num": 1, "label": "Season 1", "launch": "2026-05-04", "end": "2026-08-13",
-       "activity_cache": "~/.local/state/nwnxee-homer/activity-sessions.json",
-       "bestiary_db": "~/.local/share/Neverwinter Nights/database/bestiarydb.sqlite3",
-       "summary": "season-trends/season1.json",
-       "notes": ["Session capture was patchy before May 17."]}
-    ]}
+    {"num": 1, "label": "Season 1", "launch": "2026-05-04", "end": "2026-08-13",
+     "activity_cache": "~/.local/state/nwnxee-homer/activity-sessions.json",
+     "bestiary_db": "~/.local/share/Neverwinter Nights/database/bestiarydb.sqlite3",
+     "summary": "season-trends/season1.json",
+     "notes": ["Session capture was patchy before May 17."]}
 
 ``summary`` is a frozen, fully aggregated copy of that season's numbers --
 weekly counts and totals only, no account names and no CD keys -- written on
 every build that can still read the sources and read INSTEAD of them when they
 are gone. It is the same contract as ``--players-snapshot``: an archived
 season's run dir is not backed up, and once it is cleaned this file is the
-season's whole history. Relative paths resolve against the config's directory.
+season's whole history. Relative paths resolve against the registry's directory.
+
+The old ``season-trends.json`` (``--season-trends``, deprecated) is the same
+list without ``role``/``wiki_url`` and still loads -- the registry infers them.
 
 What is deliberately NOT here: character level by week. Nothing records a
 character's level over time (the vault is a point-in-time snapshot), so a
@@ -41,6 +44,7 @@ from nwn_wiki.htmlgen.charts import SERIES_COLORS, svg_multiline_chart
 from nwn_wiki.htmlgen.chrome import write_page
 from nwn_wiki.htmlgen.escape import E
 from nwn_wiki.htmlgen.pagectx import PageCtx
+from nwn_wiki.seasons import Registry, load_registry
 
 PAGE = "season-trends.html"
 SUMMARY_VERSION = 1
@@ -54,24 +58,11 @@ MIN_WEEKS_FOR_RETENTION = 2
 MIN_RETENTION_COHORT = 10
 
 
-def _p(base: Path, raw: str | None) -> Path | None:
-    if not raw:
-        return None
-    p = Path(raw).expanduser()
-    return p if p.is_absolute() else (base / p)
-
-
-def load_config(path: Path) -> list[dict]:
-    """Read the config; each season dict gains resolved ``_paths``."""
-    data = json.loads(Path(path).read_text(encoding="utf-8"))
-    base = Path(path).resolve().parent
-    seasons = []
-    for s in data.get("seasons", []):
-        s = dict(s)
-        s["_paths"] = {k: _p(base, s.get(k))
-                       for k in ("activity_cache", "bestiary_db", "summary")}
-        seasons.append(s)
-    return sorted(seasons, key=lambda s: s["num"])
+def load_config(path: Path | Registry) -> list[dict]:
+    """The registry's trend-eligible seasons as summarize() specs (resolved
+    ``_paths`` included), by season number. Test entries are left out."""
+    reg = path if isinstance(path, Registry) else load_registry(path)
+    return [s.trends_spec() for s in reg.trend_seasons()]
 
 
 # =============================================================================
@@ -250,7 +241,7 @@ def resolve(spec: dict) -> dict | None:
     return None
 
 
-def build_summaries(config: Path) -> list[dict]:
+def build_summaries(config: Path | Registry) -> list[dict]:
     out = []
     for spec in load_config(config):
         s = resolve(spec)

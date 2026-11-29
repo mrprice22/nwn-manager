@@ -32,7 +32,11 @@ _MANUAL_MENUS: dict[str, list[dict]] = {}  # menu name -> ordered manual-page en
 _MANUAL_MENU_ORDER: dict[str, int] = {}  # custom menu name -> first @menu-order seen
 _HAS_ACTIVITY_PAGE: bool = False
 _HAS_SERVER_FIRSTS: bool = False  # set in render_manual_pages(); drives Activity nav
-_HAS_SEASON_TRENDS: bool = False  # set when --season-trends has >= 2 seasons of data
+_HAS_SEASON_TRENDS: bool = False  # set when --seasons has >= 2 seasons of data
+# The parsed --seasons registry (nwn_wiki.seasons.Registry), or None without the
+# flag. Loaded once in cli._load_season_trends; every consumer (Season Trends,
+# the season switcher) reads this instead of re-parsing the file.
+_SEASONS = None
 _GENERATED_AT: str = ""  # set in main(); included in every page footer
 
 # The build's resolved nav/page-shell facts (htmlgen.chrome.SiteChrome), frozen

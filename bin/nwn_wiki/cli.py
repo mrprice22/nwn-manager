@@ -107,6 +107,7 @@ from nwn_wiki.render.creature_page import (
 from nwn_wiki.render.leaderboards import render_leaderboards
 from nwn_wiki.render.season_trends import (build_summaries as build_season_summaries,
                                          render_season_trends_page)
+from nwn_wiki.seasons import load_registry as load_season_registry
 from nwn_wiki.render.creatures import (
     has_inaccessible_creatures,
     load_boss_registry,
@@ -369,12 +370,17 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "rotations. Defaults to activity-sessions.json inside the "
                          "first --log-dir. Keeps historical hours from being lost "
                          "when old log rotations are deleted by the server.")
+    ap.add_argument("--seasons", default=None, dest="seasons", metavar="PATH",
+                    help="The season registry (seasons.json): every season's "
+                         "role, wiki URL, launch/end dates, activity cache, "
+                         "bestiary DB and frozen summary file. Feeds the Season "
+                         "Trends page (needs data for at least two non-test "
+                         "seasons). See nwn_wiki/seasons.py.")
     ap.add_argument("--season-trends", default=None, dest="season_trends",
                     metavar="PATH",
-                    help="JSON config naming every season's activity cache, "
-                         "bestiary DB and frozen summary file. Adds a Season "
-                         "Trends page comparing the seasons week by week (needs "
-                         "data for at least two). See render/season_trends.py.")
+                    help="DEPRECATED alias of --seasons (the old season-trends."
+                         "json shape still loads). --seasons wins when both are "
+                         "given.")
     ap.add_argument("--path-from", default=None, metavar="RESREF",
                     help="Area resref to compute shortest paths FROM. When given, "
                          "every area page (except the source itself) shows the "
@@ -857,16 +863,27 @@ def _parse_activity_logs(args: argparse.Namespace) -> dict | None:
 
 
 def _load_season_trends(args: argparse.Namespace) -> list[dict]:
-    """Read --season-trends and raise ``state._HAS_SEASON_TRENDS``.
+    """Read --seasons (or its deprecated alias --season-trends) into
+    ``state._SEASONS`` and raise ``state._HAS_SEASON_TRENDS``.
 
     Before the chrome freeze, like the activity flag, so the nav entry is on
-    every page; the page itself is rendered after it. A broken config costs the
-    page, never the build.
+    every page; the page itself is rendered after it. A broken registry costs
+    the page, never the build.
     """
-    if not args.season_trends:
+    path = args.seasons
+    if args.season_trends:
+        if path:
+            print("[nwn-wiki] warn: both --seasons and the deprecated "
+                  "--season-trends given; using --seasons", file=sys.stderr)
+        else:
+            print("[nwn-wiki] warn: --season-trends is deprecated; pass "
+                  "--seasons PATH instead", file=sys.stderr)
+            path = args.season_trends
+    if not path:
         return []
+    state._SEASONS = load_season_registry(Path(path).expanduser())
     try:
-        summaries = build_season_summaries(Path(args.season_trends).expanduser())
+        summaries = build_season_summaries(state._SEASONS)
     except (OSError, ValueError, KeyError) as e:
         print(f"[nwn-wiki] warn: season trends skipped: {e}", file=sys.stderr)
         return []
