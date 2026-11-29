@@ -1271,6 +1271,31 @@ def _load_level_log(args: argparse.Namespace, admin_cdkeys: set[str]) -> None:
               f"{len(state._LEVEL_EVENTS)} level-up(s)")
 
 
+def _load_boss_kills(args: argparse.Namespace) -> None:
+    """The boss kill log from statsdb, or nothing at all.
+
+    Loaded before (and independently of) the vault: the boss pages' "Fastest
+    kill" line needs it even in a build with no Players section. Reads admindb
+    itself for the same reason. Silent when there is no statsdb or no
+    boss_kills table: every season before Season 3 has neither.
+    """
+    from nwn_wiki.players import bosskills, identity, sources
+
+    state._BOSS_KILLS = []
+    raw = bosskills.load_kills(args.db_dir)
+    if not raw:
+        return
+    admin_cdkeys: set[str] = set()
+    adm = sources.open_ro(Path(args.db_dir).expanduser() / "admindb.sqlite3")
+    if adm is not None:
+        admin_cdkeys = sources.load_admin_cdkeys(adm)
+    state._BOSS_KILLS = bosskills.resolve(raw, admin_cdkeys,
+                                          identity.ACCOUNT_MERGES)
+    print(f"[nwn-wiki] boss kill log: {len(state._BOSS_KILLS)} kill(s), "
+          f"{sum(1 for r in state._BOSS_KILLS if r['record_ok'])} "
+          "record-eligible")
+
+
 def _freeze_site_chrome(db: Db, src: Path, out: Path) -> None:
     """Render the manual, then freeze ``state.CHROME``.
 
@@ -1540,6 +1565,7 @@ def main() -> int:
 
     activity = _parse_activity_logs(args)
     _load_bestiary(db, args, activity)
+    _load_boss_kills(args)
     _load_players(args, activity)
     _freeze_hall_of_fame(args)
     _load_hof_snapshots(args)

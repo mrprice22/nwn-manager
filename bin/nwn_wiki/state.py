@@ -106,6 +106,13 @@ _CHEST: dict[str, dict] = {}
 # are computed from it. Empty for any season without a statsdb.
 _LEVEL_EVENTS: list[dict] = []
 
+# Boss kill log (players/bosskills.py): statsdb.boss_kills rows, resolved
+# against admindb -- each member flagged ``admin``, each row ``record_ok``.
+# INTERNAL ONLY (cdkeys and uuids are join keys, never rendered); the boss
+# pages' "Fastest kill" line and the boss-kill standings are computed from it.
+# Empty for any season without a statsdb.
+_BOSS_KILLS: list[dict] = []
+
 # Blueprint resrefs that actually have an item page in this build, so a
 # character's equipped gear links only where the target exists -- crafted or
 # renamed gear can name a blueprint the wiki does not ship.

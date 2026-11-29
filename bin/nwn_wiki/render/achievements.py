@@ -26,6 +26,11 @@ Two kinds of award, because two different questions are being asked:
   first reached the level, by the time stamped on its level-up. Season 3
   onward only -- earlier seasons have no log and simply show no card.
 
+  BOSS awards are character awards read from the boss kill log
+  (players/bosskills.py, statsdb.boss_kills): registry-boss kills each
+  character took part in. Season 3 onward only; the table is empty until the
+  admin approves an award name.
+
   COMMUNITY awards credit what a player gave other players through the
   Donations Chest, scored by true item value under the abuse rules in
   players/chest.py. They read statsdb (Season 3 onward) and exist only when
@@ -46,8 +51,8 @@ and databases are gone. What the freeze date means differs by award:
   * roadmap awards count only ideas dated strictly BEFORE the freeze date --
     the same rule Season 1's Hall of Fame applied with SEASON1_END, so a freeze
     re-run later still reproduces the standings of that day; community awards
-    likewise count only chest withdrawals before it, and milestone awards only
-    level-ups before it;
+    likewise count only chest withdrawals before it, milestone awards only
+    level-ups before it, and boss awards only boss kills before it;
   * character and player awards are read from the characters as they are when
     the freezing build runs (the .bic files hold no history), so the freeze has
     to be run AT the date. The file records both the freeze date and the build
@@ -69,7 +74,7 @@ from nwn_wiki.htmlgen.blocks import items_layout, toc_sidebar
 from nwn_wiki.htmlgen.chrome import write_page
 from nwn_wiki.htmlgen.escape import E
 from nwn_wiki.htmlgen.pagectx import PageCtx
-from nwn_wiki.players import chest, levels
+from nwn_wiki.players import bosskills, chest, levels
 from nwn_wiki.render.leaderboards import dedupe
 from nwn_wiki.render.players import player_link
 
@@ -127,6 +132,19 @@ def _earliest(rows: list[dict], key: str) -> list[dict]:
     best = min(vals)
     return sorted((r for r in rows if r.get(key) == best),
                   key=lambda r: r["name"].lower())
+
+
+# Boss awards: (id, title, blurb, formatter). The character that took part in
+# the most registry-boss kills wins, every party member credited once per kill
+# as the bestiary does. Read from the Season 3 boss kill log
+# (players/bosskills.py, statsdb.boss_kills); absent for a season without one.
+#
+# EMPTY ON PURPOSE: the machinery is wired, but a new award NAME is the admin's
+# call (roadmap stat-boss-kill-log, design question). Approving it is one row:
+#   ("boss-slayer", "Boss Slayer",
+#    "Most registry bosses slain, solo or in a party.",
+#    lambda v: f"{v:,} boss kills"),
+BOSS_AWARDS: list[tuple] = []
 
 
 PLAYER_AWARDS: list[tuple] = [
@@ -281,6 +299,19 @@ def compute_achievements(until: date | None = None) -> list[dict]:
             out.append({"id": aid, "title": title, "blurb": blurb,
                         "kind": "character", "key": key,
                         "fmt": _reached_fmt(level), "winners": winners})
+
+    # Only a published character can hold one; admin members' own credit was
+    # dropped by bosskills.kills_by_character (and they own no page anyway).
+    if BOSS_AWARDS and state._BOSS_KILLS:
+        tally = bosskills.kills_by_character(state._BOSS_KILLS, until)
+        rows = [dict(r, boss_kills=tally[r["uuid"]]) for r in characters
+                if r.get("uuid") and r["uuid"] in tally]
+        for aid, title, blurb, fmt in BOSS_AWARDS:
+            winners = _winners(rows, "boss_kills")
+            if winners:
+                out.append({"id": aid, "title": title, "blurb": blurb,
+                            "kind": "character", "key": "boss_kills",
+                            "fmt": fmt, "winners": winners})
 
     for aid, title, blurb, key, fmt in PLAYER_AWARDS:
         winners = _winners(players, key)

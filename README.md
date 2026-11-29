@@ -1484,6 +1484,20 @@ the reader keeps the first; admins (admindb, alt keys folded) and DM-flagged
 rows are dropped. No table → no cards. A freeze counts only level-ups before the
 freeze date.
 
+It also carries the **boss kill log** (`boss_kills`, one row per PC-credited
+kill of a Roll-of-the-Fallen registry boss), read by
+`nwn_wiki/players/bosskills.py`. Each row names the killing blow's character
+and the whole damage-contributor party (the bestiary's own party, so the
+figures agree with its Solo/Party counts) and the fight length, from the hit
+that opened the fight to the death; a boss that reset after being abandoned
+restarts its clock. Each boss page gains a **Fastest kill** line and the Bosses
+index a *Fastest kill* column: the shortest fight with a clock, no DM killing
+blow and no admin in the party (one admin taints the whole fight). Per-character
+boss-kill tallies credit every non-admin member once per kill and feed a Hall of
+Fame boss award whose table (`BOSS_AWARDS` in `render/achievements.py`) ships
+**empty** until its name is approved. No table → no line, no column, no card. A
+freeze counts only boss kills before the freeze date.
+
 ##### Archived seasons and frozen Hall of Fame boards
 
 - `--players-snapshot PATH` — after a build with a live vault the character

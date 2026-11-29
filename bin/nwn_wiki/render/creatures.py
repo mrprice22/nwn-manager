@@ -20,6 +20,7 @@ from nwn_wiki.htmlgen.escape import E, nwn_html, nwn_text
 from nwn_wiki.htmlgen.links import _area_link, link
 from nwn_wiki.htmlgen.pagectx import PageCtx
 from nwn_wiki.lookups import class_name, race_name
+from nwn_wiki.players import bosskills
 from nwn_wiki.reachability import (creature_is_reachable,
                                   creature_unreachable_areas)
 from nwn_wiki.respawn import (boss_reset_seconds, boss_respawn_seconds,
@@ -457,11 +458,18 @@ def render_bosses_index(db: Db, out: Path) -> None:
             if boss.get("type") == "encounter" and respawn_txt != "—":
                 respawn_txt += " (then on next trigger)"
             tail += f"<td>{E(respawn_txt)}</td>"
+        if state._BOSS_KILLS:
+            fk = bosskills.fastest(state._BOSS_KILLS, variant_rrs)
+            tail_fast = (f"<td>{E(bosskills.fmt_duration(fk['fight_s']))}"
+                         f"{' (solo)' if fk and len(fk['party']) == 1 else ''}"
+                         "</td>" if fk else "<td>—</td>")
+        else:
+            tail_fast = ""
         rows.append(_creature_row(
             name_cell, c, bp,
             after_name=f"<td>{lair_cell}</td>",
             cr_default=boss["cr"],
-            tail=tail + _kills_cells(variant_rrs),
+            tail=tail + _kills_cells(variant_rrs) + tail_fast,
         ))
     n = len(state._BOSS_REGISTRY)
     body = (
@@ -478,7 +486,13 @@ def render_bosses_index(db: Db, out: Path) -> None:
         "<th>HP</th><th>CR</th><th>Faction</th>"
         + ("<th>Respawn</th>" if per_boss_respawn else "")
         + f"{_kills_head()}"
-        "</tr></thead><tbody>" + "\n".join(rows) + "</tbody></table>"
+        + ("<th>Fastest kill</th>" if state._BOSS_KILLS else "")
+        + "</tr></thead><tbody>" + "\n".join(rows) + "</tbody></table>"
+        + ('<p class="muted">Fastest kill: the shortest fight, from the hit '
+           "that opened it to the killing blow, among kills with no admin in "
+           "the party. A boss that resets after being abandoned starts a new "
+           "fight. Each boss's page names who did it.</p>"
+           if state._BOSS_KILLS else "")
     )
     write_page(out, ctx, "Bosses", body)
 

@@ -150,6 +150,10 @@ def _render_player_pages(wiki, args, activity: dict, out: "Path",
     from nwn_wiki.players import levels
     state._LEVEL_EVENTS = levels.eligible(levels.load_events(args.db_dir),
                                           admin_cdkeys, identity.ACCOUNT_MERGES)
+    # ...and the same boss kill log (boss awards; silent without one).
+    from nwn_wiki.players import bosskills
+    state._BOSS_KILLS = bosskills.resolve(bosskills.load_kills(args.db_dir),
+                                          admin_cdkeys, identity.ACCOUNT_MERGES)
     state._ACHIEVEMENTS = compute_achievements()
     state._PLAYER_ACHIEVEMENTS = achievement_counts(state._ACHIEVEMENTS)
     # This pass has no module database, so item pages cannot be enumerated from

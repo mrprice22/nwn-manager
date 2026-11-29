@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 from collections import Counter, defaultdict
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,6 +33,7 @@ from nwn_wiki.htmlgen.escape import E, colorize_damage_words, nwn_html, nwn_text
 from nwn_wiki.htmlgen.links import (_area_link, _conv_link, _faction_cell,
                                     _race_link, link)
 from nwn_wiki.htmlgen.pagectx import PageCtx
+from nwn_wiki.players import bosskills
 from nwn_wiki.itemprops import (
     _fmt_hp,
     _prop_slug,
@@ -1649,6 +1651,27 @@ def _variant_diff_items(
     return diffs
 
 
+def _section_fastest_kill(canonical_rr: str) -> list[str]:
+    """The "Fastest kill" line for a registry boss, from the Season 3 boss
+    kill log (players/bosskills.py). Empty for anything else, and for every
+    season without a log. A boss's variant blueprints count as the boss."""
+    if not state._BOSS_KILLS:
+        return []
+    if not any(b["resref"] == canonical_rr for b in state._BOSS_REGISTRY):
+        return []
+    variant_rrs = [canonical_rr] + [v for v, canon in state._BOSS_ALIASES.items()
+                                    if canon == canonical_rr]
+    row = bosskills.fastest(state._BOSS_KILLS, variant_rrs)
+    if row is None:
+        return []
+    when = datetime.fromtimestamp(row["at"]).strftime("%b %-d, %Y")
+    return [
+        '<p class="fastest-kill"><strong>Fastest kill:</strong> '
+        f"{E(bosskills.fmt_duration(row['fight_s']))} &mdash; "
+        f"{E(bosskills.describe(row))}, {E(when)}.</p>"
+    ]
+
+
 def render_creature_page(db: Db, canonical_rr: str, out: Path) -> None:
     """One page per unique creature (canonical entity).  Replaces the old
     separate blueprint page + instance page model."""
@@ -1746,6 +1769,7 @@ def render_creature_page(db: Db, canonical_rr: str, out: Path) -> None:
             )
         else:
             sections.append("<h2>Kills</h2><p>Not yet slain by any adventurer.</p>")
+        sections.extend(_section_fastest_kill(canonical_rr))
         # Top Killers leaderboard — per-character kill counts for this
         # creature. Merge boss variant blueprints into their canonical (same
         # summing the Bosses index does) so e.g. the leveled Xanith .utcs
