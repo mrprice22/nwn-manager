@@ -146,6 +146,10 @@ def _render_player_pages(wiki, args, activity: dict, out: "Path",
     state._CHEST_FACTS = chest.load_facts(args.db_dir, roster, admin_cdkeys,
                                           identity.ACCOUNT_MERGES)
     state._CHEST = chest.standings(state._CHEST_FACTS)
+    # ...and the same level-up log (First to 40 / 60; silent without one).
+    from nwn_wiki.players import levels
+    state._LEVEL_EVENTS = levels.eligible(levels.load_events(args.db_dir),
+                                          admin_cdkeys, identity.ACCOUNT_MERGES)
     state._ACHIEVEMENTS = compute_achievements()
     state._PLAYER_ACHIEVEMENTS = achievement_counts(state._ACHIEVEMENTS)
     # This pass has no module database, so item pages cannot be enumerated from

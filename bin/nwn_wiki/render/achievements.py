@@ -21,6 +21,11 @@ Two kinds of award, because two different questions are being asked:
   ideas are worth. They read the roadmap credit sidecar (--roadmap-credits)
   and exist only when the build was given one.
 
+  MILESTONE awards (First to 40 / First to 60) are character awards read from
+  the level-up log (players/levels.py, statsdb.levelups): the character that
+  first reached the level, by the time stamped on its level-up. Season 3
+  onward only -- earlier seasons have no log and simply show no card.
+
   COMMUNITY awards credit what a player gave other players through the
   Donations Chest, scored by true item value under the abuse rules in
   players/chest.py. They read statsdb (Season 3 onward) and exist only when
@@ -41,7 +46,8 @@ and databases are gone. What the freeze date means differs by award:
   * roadmap awards count only ideas dated strictly BEFORE the freeze date --
     the same rule Season 1's Hall of Fame applied with SEASON1_END, so a freeze
     re-run later still reproduces the standings of that day; community awards
-    likewise count only chest withdrawals before it;
+    likewise count only chest withdrawals before it, and milestone awards only
+    level-ups before it;
   * character and player awards are read from the characters as they are when
     the freezing build runs (the .bic files hold no history), so the freeze has
     to be run AT the date. The file records both the freeze date and the build
@@ -63,7 +69,7 @@ from nwn_wiki.htmlgen.blocks import items_layout, toc_sidebar
 from nwn_wiki.htmlgen.chrome import write_page
 from nwn_wiki.htmlgen.escape import E
 from nwn_wiki.htmlgen.pagectx import PageCtx
-from nwn_wiki.players import chest
+from nwn_wiki.players import chest, levels
 from nwn_wiki.render.leaderboards import dedupe
 from nwn_wiki.render.players import player_link
 
@@ -89,6 +95,39 @@ CHARACTER_AWARDS: list[tuple] = [
      "Best damage per round measured on the combat dummy.",
      "best_dpr", lambda v: f"{v:,.1f} dmg/round"),
 ]
+
+# Milestone awards: (id, title, blurb, level). The EARLIEST character to reach
+# the level wins -- the one character award ranked low-to-high. Read from the
+# level-up log (players/levels.py); absent for a season without one.
+LEVEL_AWARDS: list[tuple] = [
+    ("first-to-40", "First to 40",
+     "The first character on the realm to reach level 40.", 40),
+    ("first-to-60", "First to 60",
+     "The first character on the realm to reach level 60, the legendary cap.",
+     60),
+]
+
+
+def _reached_fmt(level: int):
+    def fmt(v) -> str:
+        try:
+            when = datetime.fromtimestamp(int(v)).strftime("%b %-d, %Y %H:%M")
+        except (TypeError, ValueError, OverflowError, OSError):
+            return f"level {level}"
+        return f"level {level} on {when} {state._TZ_LABEL}"
+    return fmt
+
+
+def _earliest(rows: list[dict], key: str) -> list[dict]:
+    """Every row tied for the LOWEST value of ``key`` (rows without it are
+    out), or [] when nobody has one."""
+    vals = [r[key] for r in rows if r.get(key) is not None]
+    if not vals:
+        return []
+    best = min(vals)
+    return sorted((r for r in rows if r.get(key) == best),
+                  key=lambda r: r["name"].lower())
+
 
 PLAYER_AWARDS: list[tuple] = [
     ("well-rounded", "Well-Rounded",
@@ -226,6 +265,22 @@ def compute_achievements(until: date | None = None) -> list[dict]:
             out.append({"id": aid, "title": title, "blurb": blurb,
                         "kind": "character", "key": key, "fmt": fmt,
                         "winners": winners})
+
+    # Only a published character can hold one (admin/DM accounts own none,
+    # and their rows were dropped by levels.eligible as well). The winner is a
+    # copy of the character record with the reach time added under ``key``.
+    for aid, title, blurb, level in LEVEL_AWARDS:
+        firsts = levels.first_reached(state._LEVEL_EVENTS, level, until)
+        if not firsts:
+            continue
+        key = f"first_{level}_at"
+        rows = [dict(r, **{key: firsts[r["uuid"]]}) for r in characters
+                if r.get("uuid") and r["uuid"] in firsts]
+        winners = _earliest(rows, key)
+        if winners:
+            out.append({"id": aid, "title": title, "blurb": blurb,
+                        "kind": "character", "key": key,
+                        "fmt": _reached_fmt(level), "winners": winners})
 
     for aid, title, blurb, key, fmt in PLAYER_AWARDS:
         winners = _winners(players, key)

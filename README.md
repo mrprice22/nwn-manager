@@ -1475,6 +1475,15 @@ donor, a churn window, a value floor and a per-item cap (`VALUE_FLOOR`,
 → no awards, no column, no warning. A freeze counts only withdrawals before the
 freeze date.
 
+The same `statsdb` carries the **level-up log** (`levelups`, one row per
+completed level-up, levels 41–60 included), read by `nwn_wiki/players/levels.py`
+into two **milestone** character awards, *First to 40* and *First to 60*: the
+character that first stood at that level or above, by the time stamped on its
+level-up. Raw rows only — a level lost to XP loss and regained logs again, and
+the reader keeps the first; admins (admindb, alt keys folded) and DM-flagged
+rows are dropped. No table → no cards. A freeze counts only level-ups before the
+freeze date.
+
 ##### Archived seasons and frozen Hall of Fame boards
 
 - `--players-snapshot PATH` — after a build with a live vault the character

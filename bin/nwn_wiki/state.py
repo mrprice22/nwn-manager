@@ -100,6 +100,12 @@ _HOF_SNAPSHOTS: list[dict] = []
 _CHEST_FACTS: list[dict] = []
 _CHEST: dict[str, dict] = {}
 
+# Level-up log (players/levels.py): statsdb.levelups rows already stripped of
+# admin/DM accounts -- [{"at","cdkey","uuid","is_dm","level"}]. INTERNAL ONLY
+# (cdkey and uuid are join keys, never rendered); the First to 40 / 60 awards
+# are computed from it. Empty for any season without a statsdb.
+_LEVEL_EVENTS: list[dict] = []
+
 # Blueprint resrefs that actually have an item page in this build, so a
 # character's equipped gear links only where the target exists -- crafted or
 # renamed gear can name a blueprint the wiki does not ship.

@@ -27,9 +27,12 @@ season's whole history. Relative paths resolve against the registry's directory.
 The old ``season-trends.json`` (``--season-trends``, deprecated) is the same
 list without ``role``/``wiki_url`` and still loads -- the registry infers them.
 
-What is deliberately NOT here: character level by week. Nothing records a
-character's level over time (the vault is a point-in-time snapshot), so a
-"levelling pace" line would have to be invented.
+What is deliberately NOT here: character level by week. Before Season 3
+nothing recorded a character's level over time (the vault is a point-in-time
+snapshot). Season 3's statsdb.levelups (players/levels.py) does, so a
+"levelling pace" line is now possible for Season 3 onward -- it needs a
+``stats_db`` path in the season registry and an admin filter here, and is left
+for roadmap wiki-season-trends-more.
 """
 
 from __future__ import annotations

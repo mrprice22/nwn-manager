@@ -1192,6 +1192,7 @@ def _load_players(args: argparse.Namespace, activity: dict | None) -> None:
     state._TZ_LABEL = _tz_label_from_env()
     _load_roadmap_credits(args, roster)
     _load_chest_ledger(args, roster, admin_cdkeys)
+    _load_level_log(args, admin_cdkeys)
     state._ACHIEVEMENTS = compute_achievements()
     state._PLAYER_ACHIEVEMENTS = achievement_counts(state._ACHIEVEMENTS)
 
@@ -1253,6 +1254,21 @@ def _load_chest_ledger(args: argparse.Namespace, roster,
     if state._CHEST:
         print(f"[nwn-wiki] players: Donations Chest ledger for "
               f"{len(state._CHEST)} player(s)")
+
+
+def _load_level_log(args: argparse.Namespace, admin_cdkeys: set[str]) -> None:
+    """The level-up log from statsdb, or nothing at all.
+
+    Silent when there is no statsdb or no levelups table: every season before
+    Season 3 has neither.
+    """
+    from nwn_wiki.players import identity, levels
+
+    state._LEVEL_EVENTS = levels.eligible(levels.load_events(args.db_dir),
+                                          admin_cdkeys, identity.ACCOUNT_MERGES)
+    if state._LEVEL_EVENTS:
+        print(f"[nwn-wiki] players: level-up log, "
+              f"{len(state._LEVEL_EVENTS)} level-up(s)")
 
 
 def _freeze_site_chrome(db: Db, src: Path, out: Path) -> None:
