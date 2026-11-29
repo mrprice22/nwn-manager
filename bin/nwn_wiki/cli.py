@@ -105,6 +105,8 @@ from nwn_wiki.render.creature_page import (
     render_creatures_search,
 )
 from nwn_wiki.render.leaderboards import render_leaderboards
+from nwn_wiki.render.season_trends import (build_summaries as build_season_summaries,
+                                         render_season_trends_page)
 from nwn_wiki.render.creatures import (
     has_inaccessible_creatures,
     load_boss_registry,
@@ -367,6 +369,12 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "rotations. Defaults to activity-sessions.json inside the "
                          "first --log-dir. Keeps historical hours from being lost "
                          "when old log rotations are deleted by the server.")
+    ap.add_argument("--season-trends", default=None, dest="season_trends",
+                    metavar="PATH",
+                    help="JSON config naming every season's activity cache, "
+                         "bestiary DB and frozen summary file. Adds a Season "
+                         "Trends page comparing the seasons week by week (needs "
+                         "data for at least two). See render/season_trends.py.")
     ap.add_argument("--path-from", default=None, metavar="RESREF",
                     help="Area resref to compute shortest paths FROM. When given, "
                          "every area page (except the source itself) shows the "
@@ -848,6 +856,28 @@ def _parse_activity_logs(args: argparse.Namespace) -> dict | None:
     return activity
 
 
+def _load_season_trends(args: argparse.Namespace) -> list[dict]:
+    """Read --season-trends and raise ``state._HAS_SEASON_TRENDS``.
+
+    Before the chrome freeze, like the activity flag, so the nav entry is on
+    every page; the page itself is rendered after it. A broken config costs the
+    page, never the build.
+    """
+    if not args.season_trends:
+        return []
+    try:
+        summaries = build_season_summaries(Path(args.season_trends).expanduser())
+    except (OSError, ValueError, KeyError) as e:
+        print(f"[nwn-wiki] warn: season trends skipped: {e}", file=sys.stderr)
+        return []
+    if len(summaries) < 2:
+        print("[nwn-wiki] season trends: fewer than two seasons with data; "
+              "page not built", file=sys.stderr)
+        return []
+    state._HAS_SEASON_TRENDS = True
+    return summaries
+
+
 def _load_bestiary(db: Db, args: argparse.Namespace, activity: dict | None) -> None:
     """Seed the bestiary catalogue and read kill stats from the live campaign DB."""
     # Bestiary kill stats: only when this module ships the bestiary system
@@ -1295,7 +1325,10 @@ def main() -> int:
     activity = _parse_activity_logs(args)
     _load_bestiary(db, args, activity)
     _load_players(args, activity)
+    season_trends = _load_season_trends(args)
     _freeze_site_chrome(db, src, out)
+    if season_trends:
+        render_season_trends_page(season_trends, out)
     _run_activity_subprocess(db, src, out, args)
 
     _render_pages(db, src, out, title, positions, sizes,

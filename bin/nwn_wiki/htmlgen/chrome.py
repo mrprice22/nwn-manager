@@ -72,6 +72,7 @@ class SiteChrome:
 
     has_activity: bool = False
     has_server_firsts: bool = False
+    has_season_trends: bool = False
     has_characters: bool = False
     has_online: bool = False
     has_bosses: bool = False
@@ -100,6 +101,7 @@ class SiteChrome:
         return cls(
             has_activity=bool(state._HAS_ACTIVITY_PAGE),
             has_server_firsts=bool(state._HAS_SERVER_FIRSTS),
+            has_season_trends=bool(state._HAS_SEASON_TRENDS),
             has_characters=bool(state._CHARACTERS),
             has_online=bool(state._ONLINE_API),
             has_bosses=bool(state._BOSS_REGISTRY),
@@ -119,6 +121,7 @@ class SiteChrome:
             "format": _CHROME_FORMAT,
             "has_activity": self.has_activity,
             "has_server_firsts": self.has_server_firsts,
+            "has_season_trends": self.has_season_trends,
             "has_characters": self.has_characters,
             "has_online": self.has_online,
             "has_bosses": self.has_bosses,
@@ -139,6 +142,7 @@ class SiteChrome:
         return cls(
             has_activity=bool(d.get("has_activity")),
             has_server_firsts=bool(d.get("has_server_firsts")),
+            has_season_trends=bool(d.get("has_season_trends")),
             has_characters=bool(d.get("has_characters")),
             has_online=bool(d.get("has_online")),
             has_bosses=bool(d.get("has_bosses")),
@@ -281,6 +285,7 @@ def _activity_dropdown(chrome: SiteChrome, ctx: PageCtx) -> str:
     """
     manual_rows = _manual_menu_rows(chrome.manual_menus.get("Activity", []), ctx)
     if not (chrome.has_activity or chrome.has_server_firsts
+            or chrome.has_season_trends
             or chrome.has_characters or chrome.has_online or manual_rows):
         return ""
     rows: list[str] = list(manual_rows)
@@ -295,6 +300,8 @@ def _activity_dropdown(chrome: SiteChrome, ctx: PageCtx) -> str:
             _nav_link(ctx, "players/achievements.html", "Hall of Fame"))
     if chrome.has_activity:
         rows.append(_nav_link(ctx, "activity.html", "Player Activity"))
+    if chrome.has_season_trends:
+        rows.append(_nav_link(ctx, "season-trends.html", "Season Trends"))
     if chrome.has_server_firsts:
         rows.append(
             _nav_link(ctx, "manual/ServerFirsts.html", "Server Firsts"))
