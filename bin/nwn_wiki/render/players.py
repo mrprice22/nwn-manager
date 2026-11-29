@@ -305,6 +305,15 @@ def _activity_section(name: str, sessions: list[dict]) -> str:
     return "\n".join(parts)
 
 
+def _chest_cell(name: str) -> str:
+    """'12,000 / 3,000 gp' -- what a player gave through the Donations Chest
+    (taken by others, under the players/chest.py rules) and what they took."""
+    row = (state._CHEST or {}).get(name)
+    if not row:
+        return "—"
+    return f"{row['given']:,} / {row['taken']:,} gp"
+
+
 def render_players_index(out) -> None:
     """players/index.html — every account with at least one published character."""
     players = state._PLAYERS
@@ -328,6 +337,8 @@ def render_players_index(out) -> None:
     # sidecar (--roadmap-credits); every other module renders the table it
     # always did.
     ideas = state._PLAYER_IDEAS or {}
+    # Likewise the Donations Chest column: only a season with a statsdb.
+    chest_on = bool(state._CHEST)
 
     rows = []
     for p in ranked:
@@ -348,6 +359,7 @@ def render_players_index(out) -> None:
             f"<td>{p['best_bestiary']:,}</td>"
             f"<td>{dpr}</td>"
             f"{idea_cells}"
+            + (f"<td>{E(_chest_cell(p['name']))}</td>" if chest_on else "") +
             f"<td>{p['play_hours']:g}</td>"
             f"<td>{_date(p['last_seen'])}</td>"
             "</tr>"
@@ -370,6 +382,9 @@ def render_players_index(out) -> None:
         '<th title="Best damage per round measured on the combat dummy">'
         "Best DPR</th>"
         + idea_heads +
+        ('<th title="True value of what this player gave through the '
+         'Donations Chest (taken by other players) / what they took out of '
+         'it">Chest given / taken</th>' if chest_on else "") +
         "<th>Hours</th><th>Last Seen</th>"
         "</tr></thead><tbody>",
         "\n".join(rows),
@@ -416,6 +431,8 @@ def render_player_pages(out) -> None:
             ("Play time", f"{p['play_hours']:g} h" if p["play_hours"] else ""),
             ("Best damage/round",
              f"{p['best_dpr']:,.1f}" if p.get("best_dpr") else ""),
+            ("Donations Chest (given / taken)",
+             _chest_cell(p["name"]) if p["name"] in (state._CHEST or {}) else ""),
             ("Last seen", _date(p["last_seen"])),
         ]
         fact_html = "".join(f"<div><dt>{E(k)}</dt><dd>{E(v)}</dd></div>"

@@ -1463,6 +1463,18 @@ With `--roadmap-credits` the Hall of Fame also gains four **roadmap awards**
 `board` is `shipped`. Only a player with a player page can win one, which keeps
 admin accounts off the board.
 
+When `--db-dir` holds a **`statsdb.sqlite3`** (Season 3 onward — the module's
+per-season collector DB), the Hall of Fame gains two **community awards** from
+the Donations Chest ledger, *Benefactor* (most given) and *Most Generous*
+(given minus taken), and the players index and player pages a "Chest given /
+taken" figure. The module logs raw deposits and withdrawals only; every credit
+rule is applied at read time in `nwn_wiki/players/chest.py` — credit only when a
+different account withdraws, own withdrawals cancel, once per item UUID per
+donor, a churn window, a value floor and a per-item cap (`VALUE_FLOOR`,
+`ITEM_CAP`, `CHURN_WINDOW_S`), admins/DMs and cheat stock excluded. No statsdb
+→ no awards, no column, no warning. A freeze counts only withdrawals before the
+freeze date.
+
 ##### Archived seasons and frozen Hall of Fame boards
 
 - `--players-snapshot PATH` — after a build with a live vault the character

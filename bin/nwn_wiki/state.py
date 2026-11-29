@@ -92,6 +92,14 @@ _PLAYER_ACHIEVEMENTS: dict[str, int] = {}   # player name -> awards held
 # from the live board, and reads those from .players-data.json.
 _HOF_SNAPSHOTS: list[dict] = []
 
+# Donations Chest ledger (players/chest.py): the scoring facts resolved from
+# statsdb.chest_events, already admin-free and named by account --
+# [{"at","name","kind": "given"|"taken","value"}] -- and their live totals per
+# player name ({"given","taken","net","items_given"}). Both empty for any season
+# without a statsdb, which keeps the awards and the column out of its pages.
+_CHEST_FACTS: list[dict] = []
+_CHEST: dict[str, dict] = {}
+
 # Blueprint resrefs that actually have an item page in this build, so a
 # character's equipped gear links only where the target exists -- crafted or
 # renamed gear can name a blueprint the wiki does not ship.

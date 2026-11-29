@@ -141,6 +141,11 @@ def _render_player_pages(wiki, args, activity: dict, out: "Path",
         if unresolved:
             print(f"[nwn-wiki-activity] warn: {len(unresolved)} roadmap name(s) "
                   f"match no account: {', '.join(unresolved)}", file=sys.stderr)
+    # Same Donations Chest ledger as the full build (silent without a statsdb).
+    from nwn_wiki.players import chest
+    state._CHEST_FACTS = chest.load_facts(args.db_dir, roster, admin_cdkeys,
+                                          identity.ACCOUNT_MERGES)
+    state._CHEST = chest.standings(state._CHEST_FACTS)
     state._ACHIEVEMENTS = compute_achievements()
     state._PLAYER_ACHIEVEMENTS = achievement_counts(state._ACHIEVEMENTS)
     # This pass has no module database, so item pages cannot be enumerated from

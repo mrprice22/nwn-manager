@@ -1191,6 +1191,7 @@ def _load_players(args: argparse.Namespace, activity: dict | None) -> None:
                                                    exclude_cdkeys=admin_cdkeys)
     state._TZ_LABEL = _tz_label_from_env()
     _load_roadmap_credits(args, roster)
+    _load_chest_ledger(args, roster, admin_cdkeys)
     state._ACHIEVEMENTS = compute_achievements()
     state._PLAYER_ACHIEVEMENTS = achievement_counts(state._ACHIEVEMENTS)
 
@@ -1236,6 +1237,22 @@ def _load_roadmap_credits(args: argparse.Namespace, roster) -> None:
         print(f"[nwn-wiki] warn: {len(unresolved)} roadmap name(s) match no "
               f"account and are uncredited: {', '.join(unresolved)}",
               file=sys.stderr)
+
+
+def _load_chest_ledger(args: argparse.Namespace, roster,
+                       admin_cdkeys: set[str]) -> None:
+    """The Donations Chest ledger from statsdb, or nothing at all.
+
+    Silent when there is no statsdb: every season before Season 3 has none.
+    """
+    from nwn_wiki.players import chest, identity
+
+    state._CHEST_FACTS = chest.load_facts(args.db_dir, roster, admin_cdkeys,
+                                          identity.ACCOUNT_MERGES)
+    state._CHEST = chest.standings(state._CHEST_FACTS)
+    if state._CHEST:
+        print(f"[nwn-wiki] players: Donations Chest ledger for "
+              f"{len(state._CHEST)} player(s)")
 
 
 def _freeze_site_chrome(db: Db, src: Path, out: Path) -> None:

@@ -21,6 +21,11 @@ Two kinds of award, because two different questions are being asked:
   ideas are worth. They read the roadmap credit sidecar (--roadmap-credits)
   and exist only when the build was given one.
 
+  COMMUNITY awards credit what a player gave other players through the
+  Donations Chest, scored by true item value under the abuse rules in
+  players/chest.py. They read statsdb (Season 3 onward) and exist only when
+  the season has one.
+
 Ties list every winner: one award, but everyone level with the leader holds it.
 Admin and DM characters are excluded upstream and cannot appear here; a roadmap
 award goes only to a player who has a player page, which excludes them too.
@@ -35,7 +40,8 @@ and databases are gone. What the freeze date means differs by award:
 
   * roadmap awards count only ideas dated strictly BEFORE the freeze date --
     the same rule Season 1's Hall of Fame applied with SEASON1_END, so a freeze
-    re-run later still reproduces the standings of that day;
+    re-run later still reproduces the standings of that day; community awards
+    likewise count only chest withdrawals before it;
   * character and player awards are read from the characters as they are when
     the freezing build runs (the .bic files hold no history), so the freeze has
     to be run AT the date. The file records both the freeze date and the build
@@ -57,6 +63,7 @@ from nwn_wiki.htmlgen.blocks import items_layout, toc_sidebar
 from nwn_wiki.htmlgen.chrome import write_page
 from nwn_wiki.htmlgen.escape import E
 from nwn_wiki.htmlgen.pagectx import PageCtx
+from nwn_wiki.players import chest
 from nwn_wiki.render.leaderboards import dedupe
 from nwn_wiki.render.players import player_link
 
@@ -114,6 +121,28 @@ ROADMAP_AWARDS: list[tuple] = [
      "Most suggested enhancements that made it into the module.",
      "Enhancement", "shipped enhancements"),
 ]
+
+# Community awards: (id, title, blurb, standings key, formatter). Read from the
+# Donations Chest ledger (players/chest.py); absent for a season without one.
+CHEST_AWARDS: list[tuple] = [
+    ("benefactor", "Benefactor",
+     "Most given through the Donations Chest: the true value of donations "
+     "other players actually took. Taking back your own deposit, passing an "
+     "item straight to a friend and re-donating an item that already earned "
+     "you credit score nothing.",
+     "given", lambda v: f"{v:,} gp given"),
+    ("most-generous", "Most Generous",
+     "Gave the most to the Donations Chest beyond what they took out of it.",
+     "net", lambda v: f"{v:,} gp net"),
+]
+
+
+def chest_blurb_note() -> str:
+    """The scoring rule, for the board's intro, with today's tunables."""
+    return (f"Chest scores use each item's true value; anything under "
+            f"{chest.VALUE_FLOOR:,} gp scores nothing and no single item counts "
+            f"for more than {chest.ITEM_CAP:,} gp.")
+
 
 # Fallbacks for a sidecar that predates the fields these are read from.
 _SHIPPED_STATUSES = {"implemented", "deployed", "awarded"}
@@ -214,6 +243,17 @@ def compute_achievements(until: date | None = None) -> list[dict]:
                         "kind": "roadmap", "key": key,
                         "fmt": (lambda u: lambda v: f"{v:,} {u}")(unit),
                         "winners": winners})
+
+    # Only a player with a page can hold one -- the same rule as the roadmap
+    # awards; admin/DM accounts were already dropped by chest.resolve.
+    chest_rows = [r for r in chest.standings(state._CHEST_FACTS, until).values()
+                  if r["name"] in state._PLAYER_SLUGS]
+    for aid, title, blurb, key, fmt in CHEST_AWARDS:
+        winners = _winners(chest_rows, key)
+        if winners:
+            out.append({"id": aid, "title": title, "blurb": blurb,
+                        "kind": "chest", "key": key, "fmt": fmt,
+                        "winners": winners})
     return out
 
 
@@ -238,7 +278,7 @@ def achievement_counts(awards: list[dict]) -> dict[str, int]:
 # --------------------------------------------------------------------------- #
 
 _KIND_TAG = {"character": "character award", "player": "player award",
-             "roadmap": "roadmap award"}
+             "roadmap": "roadmap award", "chest": "community award"}
 
 
 def _card(ctx: PageCtx, award: dict, lines: list[str]) -> str:
@@ -315,6 +355,10 @@ def render_achievements(out) -> None:
     n_roadmap = sum(1 for a in awards if a["kind"] == "roadmap")
     roadmap_note = (f" {n_roadmap} credit the ideas a player reported that "
                     "shipped." if n_roadmap else "")
+    n_chest = sum(1 for a in awards if a["kind"] == "chest")
+    if n_chest:
+        roadmap_note += (f" {n_chest} credit what a player gave others through "
+                         f"the Donations Chest. {chest_blurb_note()}")
     frozen = ""
     if state._HOF_SNAPSHOTS:
         items = "".join(
