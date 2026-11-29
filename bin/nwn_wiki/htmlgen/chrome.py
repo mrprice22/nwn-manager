@@ -27,6 +27,7 @@ import sys
 from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from urllib.parse import quote, urlsplit
 
 from nwn_wiki.gff import fld
 from nwn_wiki.htmlgen.escape import E, nwn_text
@@ -36,7 +37,7 @@ from nwn_wiki.util import _try_float
 from nwn_wiki import state
 
 CHROME_FILE = ".chrome.json"
-_CHROME_FORMAT = 3
+_CHROME_FORMAT = 4
 
 
 def has_creature_pics_page() -> bool:
@@ -90,6 +91,9 @@ class SiteChrome:
     # know any creature is unreachable, and "assume present" would advertise a
     # page that is never written.
     has_inaccessible_creatures: bool = False
+    # The season switcher's rows (nwn_wiki.seasons.switcher_rows): label, role,
+    # badge, url, deep_link, current. Empty = no switcher, no 404 page.
+    seasons: list[dict] = field(default_factory=list)
 
     @classmethod
     def from_state(cls, has_inaccessible: bool = True,
@@ -114,6 +118,7 @@ class SiteChrome:
             has_inaccessible=bool(has_inaccessible),
             has_creature_pics=bool(has_creature_pics),
             has_inaccessible_creatures=bool(has_inaccessible_creatures),
+            seasons=[dict(r) for r in state._SEASON_SWITCHER],
         )
 
     def to_dict(self) -> dict:
@@ -135,6 +140,7 @@ class SiteChrome:
             "has_inaccessible": self.has_inaccessible,
             "has_creature_pics": self.has_creature_pics,
             "has_inaccessible_creatures": self.has_inaccessible_creatures,
+            "seasons": [dict(r) for r in self.seasons],
         }
 
     @classmethod
@@ -157,6 +163,8 @@ class SiteChrome:
             has_creature_pics=bool(d.get("has_creature_pics", True)),
             has_inaccessible_creatures=bool(
                 d.get("has_inaccessible_creatures", False)),
+            seasons=[dict(r) for r in (d.get("seasons") or [])
+                     if isinstance(r, dict) and r.get("url")],
         )
 
     def save(self, out: Path) -> Path:
@@ -350,6 +358,140 @@ def _custom_manual_dropdowns(chrome: SiteChrome, ctx: PageCtx) -> str:
     return "\n".join(blocks)
 
 
+#: The page a Cloudflare static-assets ``not_found_handling: "404-page"``
+#: serves for a path this wiki does not have. Written only alongside the
+#: switcher (render/not_found.py).
+NOT_FOUND_PAGE = "404.html"
+
+#: Wraps everything that deliberately links ANOTHER realm's wiki, so the
+#: module's season-brand tooling (which flags a published page linking a host
+#: other than its own) leaves it alone -- the same opt-out the hand-written
+#: landing page uses. Inert anywhere else: it is an HTML comment.
+_XENV_OPEN = ("<!-- season-brand:ignore (season switcher: links every "
+              "season's wiki on purpose) -->")
+_XENV_CLOSE = "<!-- /season-brand:ignore -->"
+
+
+def _season_page_path(ctx: PageCtx) -> str:
+    """This page's path under a wiki root, as another season's URL tail:
+    ``creatures/foo.html``; a directory index collapses to its directory
+    (``index.html`` -> ``""``, ``areas/index.html`` -> ``areas/``)."""
+    rel = ctx.rel.as_posix()
+    if rel == "index.html":
+        return ""
+    if rel.endswith("/index.html"):
+        rel = rel[: -len("index.html")]
+    return quote(rel, safe="/")
+
+
+def season_href(row: dict, ctx: PageCtx) -> str:
+    """Absolute URL of this page on ``row``'s wiki: its ``wiki_url`` plus the
+    current page's path when the row deep-links, else the root. The 404 page
+    has no meaningful path at build time, so it links roots and lets site.js
+    (initSeasonLinks) append the visitor's actual path."""
+    if not row.get("deep_link") or ctx.rel.as_posix() == NOT_FOUND_PAGE:
+        return row["url"]
+    return row["url"] + _season_page_path(ctx)
+
+
+def current_season(chrome: SiteChrome) -> dict | None:
+    return next((r for r in chrome.seasons if r.get("current")), None)
+
+
+def _season_badge(row: dict) -> str:
+    # The test entry's label usually IS its badge ("Test realm"); say it once.
+    if row.get("badge") and row["badge"] != row["label"]:
+        role = re.sub(r"[^a-z-]", "", str(row.get("role", "")))
+        return (f' <span class="season-badge season-badge-{role}">'
+                f'{E(row["badge"])}</span>')
+    return ""
+
+
+def season_row_html(row: dict, ctx: PageCtx, here: str = "this wiki") -> str:
+    """One season: a link to it, or -- for the wiki being built -- a plain
+    marked entry (aria-current), since linking a page to itself is a dead end.
+
+    Links carry ``data-season-base`` / ``data-season-deep`` so site.js can
+    re-point them at the page actually being viewed: after an in-place
+    navigation (the header is not re-rendered) and on the 404 page."""
+    badge = _season_badge(row)
+    if row.get("current"):
+        return (f'<span class="season-row season-current" aria-current="true">'
+                f'{E(row["label"])}{badge}'
+                f' <span class="season-here">({E(here)})</span></span>')
+    deep = "1" if row.get("deep_link") else "0"
+    return (f'<a class="season-row" href="{E(season_href(row, ctx))}"'
+            f' data-season-base="{E(row["url"])}" data-season-deep="{deep}">'
+            f'{E(row["label"])}{badge}</a>')
+
+
+def _season_self_path(chrome: SiteChrome) -> str:
+    cur = current_season(chrome)
+    return (urlsplit(cur["url"]).path or "/") if cur else "/"
+
+
+def _season_switcher(chrome: SiteChrome, ctx: PageCtx) -> str:
+    """The header's Season dropdown, or "" when this build has no switcher.
+
+    Same .nav-dropdown markup (and so the same site.js open/close behaviour)
+    as every other header menu; the label is additionally focusable and the
+    menu opens on :focus-within, so it works from the keyboard."""
+    cur = current_season(chrome)
+    if cur is None:
+        return ""
+    rows = "\n".join(season_row_html(r, ctx) for r in chrome.seasons)
+    return (
+        f'{_XENV_OPEN}'
+        f'<div class="nav-dropdown season-switcher"'
+        f' data-season-self="{E(_season_self_path(chrome))}">'
+        f'<span class="nav-dropdown-label" tabindex="0" aria-haspopup="true"'
+        f' title="Open this page on another season\'s wiki">'
+        f'{E(cur["label"])} &#9660;</span>'
+        f'<div class="nav-dropdown-menu" aria-label="Seasons">'
+        f'<span class="season-menu-head">Switch season</span>{rows}</div>'
+        f'</div>{_XENV_CLOSE}'
+    )
+
+
+def season_list_html(chrome: SiteChrome, ctx: PageCtx, *,
+                     heading: str = "Every season's wiki",
+                     intro: str = "",
+                     include_current: bool = True) -> str:
+    """A body-level list of every season's wiki (landing page, 404 page), or
+    "" without a switcher -- so a placeholder on a build that has none simply
+    disappears instead of leaving an empty heading."""
+    if current_season(chrome) is None:
+        return ""
+    rows = [r for r in chrome.seasons if include_current or not r.get("current")]
+    if not rows:
+        return ""
+    items = "\n".join(f"  <li>{season_row_html(r, ctx)}</li>" for r in rows)
+    intro_html = f"<p>{intro}</p>\n" if intro else ""
+    head = f"<h2>{E(heading)}</h2>\n" if heading else ""
+    return (f'{_XENV_OPEN}\n<section class="season-list-section">\n{head}'
+            f'{intro_html}<ul class="season-list">\n{items}\n</ul>\n'
+            f'</section>\n{_XENV_CLOSE}')
+
+
+#: Author-supplied landing pages (index.html / index.md at the project root)
+#: may carry this comment; the build swaps it for season_list_html(), so the
+#: list follows seasons.json instead of being hand-edited at every cutover.
+SEASONS_PLACEHOLDER_RE = re.compile(r"<!--\s*nwn-wiki:seasons\s*-->")
+
+
+def expand_seasons_placeholder(body: str, ctx: PageCtx,
+                               chrome: SiteChrome | None = None) -> str:
+    if not SEASONS_PLACEHOLDER_RE.search(body):
+        return body
+    chrome = chrome or active_chrome()
+    html = season_list_html(
+        chrome, ctx,
+        intro=("Each season runs on its own server with its own wiki. "
+               "The Season menu at the top of every page opens the page "
+               "you are reading on any of them."))
+    return SEASONS_PLACEHOLDER_RE.sub(lambda _m: html, body)
+
+
 def _md_title(text: str, stem: str) -> str:
     """Extract title from first # heading, or derive from filename stem."""
     for line in text.splitlines():
@@ -404,7 +546,7 @@ def _brand_html(chrome: SiteChrome, ctx: PageCtx) -> str:
 
 
 def page(title: str, body: str, ctx: PageCtx, page_updated_at: str = "",
-         chrome: SiteChrome | None = None) -> str:
+         chrome: SiteChrome | None = None, base_href: str = "") -> str:
     """Wrap body in the standard wiki page shell.
 
     ``ctx`` is where the page will be written; every link below is built from
@@ -415,6 +557,10 @@ def page(title: str, body: str, ctx: PageCtx, page_updated_at: str = "",
     ``chrome`` defaults to the build's published SiteChrome (``state.CHROME``),
     so every page in a run — including the ones the nwn-wiki-activity
     subprocess rewrites — is shelled from the same set of facts.
+
+    ``base_href`` emits a ``<base>`` so the page's root-relative links resolve
+    from that path whatever URL it is served at -- the 404 page, which the host
+    serves in place of any missing path at any depth.
     """
     if chrome is None:
         chrome = active_chrome()
@@ -443,10 +589,13 @@ def page(title: str, body: str, ctx: PageCtx, page_updated_at: str = "",
         "\n          " + _nav_link(ctx, "items/most-equipped.html",
                                    "Most Equipped")
         if chrome.has_characters else "")
+    base_tag = (f'\n  <base href="{E(base_href)}">' if base_href else "")
+    season_nav = _season_switcher(chrome, ctx)
+    season_nav = f"\n      {season_nav}" if season_nav else ""
     return f"""<!doctype html>
 <html lang="en">
 <head>
-  <meta charset="utf-8">
+  <meta charset="utf-8">{base_tag}
   <title>{E(nwn_text(title))}</title>
   <script>document.documentElement.classList.add('js-nav','nav-pending');</script>
   <link rel="stylesheet" href="{E(u('assets/style.css'))}">{extra_css}{favicon}
@@ -455,7 +604,7 @@ def page(title: str, body: str, ctx: PageCtx, page_updated_at: str = "",
 <body>
   <header class="site-header">
     {brand}
-    <nav>
+    <nav>{season_nav}
       {_nav_link(ctx, 'map/index.html', 'Map')}
       {_nav_link(ctx, 'areas/index.html', 'Areas')}
       <div class="nav-dropdown">
@@ -502,7 +651,8 @@ def write(path: Path, content: str) -> None:
 
 def write_page(out: Path, ctx: PageCtx, title: str, body: str,
                page_updated_at: str = "",
-               chrome: SiteChrome | None = None) -> None:
+               chrome: SiteChrome | None = None,
+               base_href: str = "") -> None:
     """Shell ``body`` and write it to the path ``ctx`` names under ``out``.
 
     The single ctx feeds both halves, so a page cannot be written to one depth
@@ -511,7 +661,7 @@ def write_page(out: Path, ctx: PageCtx, title: str, body: str,
     """
     write(ctx.path(out),
           page(title, body, ctx, page_updated_at=page_updated_at,
-               chrome=chrome))
+               chrome=chrome, base_href=base_href))
 
 
 def _img_pixel_size(path: Path) -> tuple[int, int] | None:

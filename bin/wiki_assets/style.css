@@ -769,6 +769,75 @@ html:not(.js-nav) .nav-dropdown:hover > .nav-dropdown-menu,
   text-decoration: none;
 }
 
+/* Season switcher: a .nav-dropdown like the rest, so site.js opens/closes it
+   the same way. The label is focusable and :focus-within opens the menu, so it
+   also works from the keyboard (and from a tap that focuses it). */
+.season-switcher > .nav-dropdown-label { cursor: pointer; }
+.season-switcher > .nav-dropdown-label:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: 2px;
+}
+.season-switcher:focus-within > .nav-dropdown-menu {
+  visibility: visible;
+  opacity: 1;
+  transition-delay: 0s;
+}
+html.nav-pending .season-switcher:focus-within > .nav-dropdown-menu {
+  display: block;
+}
+.season-switcher .nav-dropdown-menu {
+  text-align: left;
+  min-width: 13em;
+  max-width: calc(100vw - 32px);
+}
+.season-menu-head {
+  display: block;
+  padding: 0.3em 0.85em 0.2em;
+  font-size: 0.8em;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: rgba(255,255,255,0.7);
+}
+.season-switcher .season-row {
+  display: block;
+  padding: 0.35em 0.85em;
+  color: #fff;
+  margin-right: 0;
+  white-space: normal;
+}
+.season-switcher a.season-row:hover,
+.season-switcher a.season-row:focus-visible {
+  background: rgba(255,255,255,0.18);
+  text-decoration: none;
+}
+.season-switcher .season-current {
+  background: rgba(0,0,0,0.18);
+  cursor: default;
+}
+.season-here { font-size: 0.85em; opacity: 0.8; }
+.season-badge {
+  display: inline-block;
+  margin-left: 0.4em;
+  padding: 0 0.45em;
+  border-radius: 999px;
+  font-size: 0.75em;
+  line-height: 1.6;
+  vertical-align: 0.1em;
+  border: 1px solid rgba(255,255,255,0.55);
+  white-space: nowrap;
+}
+.season-badge-live { background: #2e7d32; border-color: #2e7d32; color: #fff; }
+.season-badge-archive-running { background: #8a6d1a; border-color: #8a6d1a; color: #fff; }
+.season-badge-archived { background: rgba(0,0,0,0.25); }
+.season-badge-test { background: #3d5a80; border-color: #3d5a80; color: #fff; }
+/* The same rows in a page body (landing page, 404 page). */
+.season-list { list-style: none; padding: 0; margin: 0.5em 0 1em; }
+.season-list li { margin: 0.35em 0; }
+.season-list .season-row { color: var(--link); }
+.season-list .season-current { color: var(--fg); font-weight: bold; }
+.season-list .season-badge { border-color: var(--border); }
+.season-list .season-badge-archived { background: transparent; }
+
 /* Submenu (folder entries inside the Documents dropdown) */
 .nav-submenu {
   position: relative;

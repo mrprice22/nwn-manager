@@ -44,10 +44,33 @@ document.addEventListener("DOMContentLoaded", () => {
  * load and again after every in-place page swap (see initSoftNav), so each of
  * these must find its own elements and tolerate being called more than once. */
 function initPage() {
+  initSeasonLinks();
   initMap();
   initFooterTimestamp();
   initOnlineStatus();
   syncRadioOptOut();
+}
+
+/* ── Season switcher ───────────────────────────────────────────────────────
+ * page() writes each season link as that wiki's URL + the path the page was
+ * BUILT for. Two cases need the path the visitor is actually LOOKING at: after
+ * an in-place navigation (initSoftNav swaps <main>, never the header), and on
+ * the 404 page, which is built once and served for every missing path. So
+ * every a[data-season-base] is re-pointed from location here, on each page.
+ * data-season-self on the switcher is this wiki's own root path; a path
+ * outside it is left alone. data-season-deep="0" (an archived, frozen wiki)
+ * always means the other wiki's root. */
+function initSeasonLinks() {
+  const sw = document.querySelector('header.site-header .season-switcher');
+  // A local file:// preview has no wiki root to strip; keep the built links.
+  if (!sw || !/^https?:$/.test(location.protocol)) return;
+  const self = sw.dataset.seasonSelf || '/';
+  const here = location.pathname;
+  if (!here.startsWith(self)) return;
+  const tail = here.slice(self.length).replace(/(^|\/)index\.html$/, '$1');
+  document.querySelectorAll('a[data-season-base]').forEach(a => {
+    a.href = a.dataset.seasonBase + (a.dataset.seasonDeep === '1' ? tail : '');
+  });
 }
 
 /* ── Radio ─────────────────────────────────────────────────────────────────

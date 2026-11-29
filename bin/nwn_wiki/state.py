@@ -37,6 +37,9 @@ _HAS_SEASON_TRENDS: bool = False  # set when --seasons has >= 2 seasons of data
 # flag. Loaded once in cli._load_season_trends; every consumer (Season Trends,
 # the season switcher) reads this instead of re-parsing the file.
 _SEASONS = None
+# The season switcher's rows (seasons.switcher_rows), [] when there is none:
+# no --seasons, fewer than two entries, or this wiki is not in the registry.
+_SEASON_SWITCHER: list[dict] = []
 _GENERATED_AT: str = ""  # set in main(); included in every page footer
 
 # The build's resolved nav/page-shell facts (htmlgen.chrome.SiteChrome), frozen

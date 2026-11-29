@@ -113,6 +113,7 @@ from nwn_wiki.render.leaderboards import render_leaderboards
 from nwn_wiki.render.season_trends import (build_summaries as build_season_summaries,
                                          render_season_trends_page)
 from nwn_wiki.seasons import load_registry as load_season_registry
+from nwn_wiki.seasons import switcher_rows as season_switcher_rows
 from nwn_wiki.render.creatures import (
     has_inaccessible_creatures,
     load_boss_registry,
@@ -128,6 +129,7 @@ from nwn_wiki.render.creatures import (
 )
 from nwn_wiki.render.factions import render_factions
 from nwn_wiki.render.index import render_index
+from nwn_wiki.render.not_found import render_not_found
 from nwn_wiki.render.itemprops_pages import (
     render_items_by_property,
     render_items_search,
@@ -407,6 +409,14 @@ def _parse_args(argv: list[str] | None = None) -> argparse.Namespace:
                          "bestiary DB and frozen summary file. Feeds the Season "
                          "Trends page (needs data for at least two non-test "
                          "seasons). See nwn_wiki/seasons.py.")
+    ap.add_argument("--season-current", default=None, dest="season_current",
+                    metavar="NUM|test",
+                    help="Which --seasons entry THIS wiki is, for the season "
+                         "switcher: a season number, or 'test' for the test "
+                         "realm. Default: the entry whose wiki_url equals "
+                         "--base-url. No match (or fewer than two entries) "
+                         "means no switcher, which is how forks and seasons "
+                         "not yet in the registry render unchanged.")
     ap.add_argument("--season-trends", default=None, dest="season_trends",
                     metavar="PATH",
                     help="DEPRECATED alias of --seasons (the old season-trends."
@@ -988,6 +998,15 @@ def _load_season_trends(args: argparse.Namespace) -> list[dict]:
     if not path:
         return []
     state._SEASONS = load_season_registry(Path(path).expanduser())
+    state._SEASON_SWITCHER = season_switcher_rows(
+        state._SEASONS, args.base_url or "", args.season_current)
+    if state._SEASON_SWITCHER:
+        cur = next(r for r in state._SEASON_SWITCHER if r["current"])
+        print(f"[nwn-wiki] season switcher: this wiki is {cur['label']!r} "
+              f"({len(state._SEASON_SWITCHER)} season(s) listed)")
+    else:
+        print("[nwn-wiki] season switcher: off (this wiki is not in the "
+              "registry, or it lists fewer than two wikis)", file=sys.stderr)
     try:
         summaries = build_season_summaries(state._SEASONS)
     except (OSError, ValueError, KeyError) as e:
@@ -1269,6 +1288,7 @@ def _render_pages(db: Db, src: Path, out: Path, title: str,
     t0 = time.time()
     render_index(db, out, title, positions, sizes, base_url=args.base_url,
                  project_root=src.parent, overland=overland)
+    render_not_found(out)
     render_map_page(db, out, positions, sizes, base_url=args.base_url,
                     overland=overland)
     render_areas_index(db, out,

@@ -1489,6 +1489,38 @@ admin accounts off the board.
   page only while this build has an unambiguous match for it.
   `nwn-wiki-activity` keeps the links via `.players-data.json`.
 
+##### Season registry and the season switcher (`--seasons`, `--season-current`)
+
+`--seasons PATH` reads the season registry (`seasons.json`; format and rules in
+`bin/nwn_wiki/seasons.py`). Besides the Season Trends page it drives a
+**Season ▾ dropdown** at the start of every page's nav bar: one row per entry
+with a `wiki_url`, badged *Live* / *Still open* (`archive-running`) /
+*Archived* / *Test realm*, the wiki being built marked (`aria-current`) and not
+linked. Links are **absolute**: `wiki_url` + this page's path, so a creature
+page jumps to the same creature on the other season; an entry with
+`deep_link: false` (a frozen archive) links its root instead. After an
+in-place navigation, and on the 404 page, `site.js` (`initSeasonLinks`)
+re-points the links at the path actually being viewed.
+
+- **Which entry is this wiki:** `--season-current NUM|test` if given, else the
+  entry whose `wiki_url` equals `--base-url` (host case and trailing slash
+  ignored). **No match, or fewer than two listable entries, means no switcher
+  and no 404 page** — a fork that passes no `--seasons` renders byte-for-byte
+  as before, and a season not yet in the registry simply is not listed.
+- **`404.html`** is written alongside the switcher: "This page does not exist
+  in *<season>*", a link home and the other seasons (deep-linked to the missing
+  path). It carries a `<base href>` of this wiki's root path, because the host
+  serves it at any depth. On Cloudflare Workers static assets, serve it with
+  `"not_found_handling": "404-page"` in the `assets` block of `wrangler.jsonc`.
+- **Landing page:** an author-supplied `index.html`/`index.md` may contain
+  `<!-- nwn-wiki:seasons -->`; the build replaces it with the same list (empty
+  without a switcher), so the list follows the registry at every cutover.
+- Every block that links another realm is wrapped in
+  `<!-- season-brand:ignore … -->` comments, the opt-out the module's
+  `season-brand.py` already honours for deliberate cross-environment links.
+- The rows ride in `.chrome.json` (`SiteChrome.seasons`), so
+  `nwn-wiki-activity` renders the identical header.
+
 #### Bestiary kill stats (live DB integration)
 
 When a module ships the bestiary kill-tracking system — detected by the presence

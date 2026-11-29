@@ -12,7 +12,7 @@ from pathlib import Path
 
 from nwn_wiki.gff import fld, list_items, loc
 from nwn_wiki.htmlgen.blocks import meta_dl
-from nwn_wiki.htmlgen.chrome import write_page
+from nwn_wiki.htmlgen.chrome import expand_seasons_placeholder, write_page
 from nwn_wiki.htmlgen.escape import E, nwn_html
 from nwn_wiki.htmlgen.links import link
 from nwn_wiki.htmlgen.pagectx import PageCtx
@@ -40,6 +40,7 @@ def render_index(db: Db, out: Path, module_title: str,
                          if (project_root / f"index.{ext}").is_file()), None)
         if override is not None:
             _, body_html = _manual_doc_body(override)
+            body_html = expand_seasons_placeholder(body_html, ctx)
             write_page(out, ctx, module_title, body_html)
             print(f"[nwn-wiki] index: using override {override}")
             return

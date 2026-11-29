@@ -228,3 +228,87 @@ def load_registry(path: Path | str) -> Registry:
         out.append(s)
     out.sort(key=lambda s: (s.num is None, s.num or 0))
     return Registry(path, tuple(out))
+
+
+# ---------------------------------------------------------------------------
+# The season switcher (header dropdown, 404 page, landing-page list)
+# ---------------------------------------------------------------------------
+
+#: The badge each role shows in the switcher.
+ROLE_BADGES = {
+    "live": "Live",
+    "archive-running": "Still open",
+    "archived": "Archived",
+    "test": "Test realm",
+}
+
+
+def _norm_url(url: str) -> str:
+    """scheme://host/path/ with the host lower-cased and one trailing slash --
+    so ``https://Dev.homerslotr.com`` and ``https://dev.homerslotr.com/`` are
+    the same wiki."""
+    from urllib.parse import urlsplit
+    p = urlsplit(url.strip())
+    path = p.path or "/"
+    if not path.endswith("/"):
+        path += "/"
+    return f"{p.scheme.lower()}://{p.netloc.lower()}{path}"
+
+
+def resolve_current(reg: Registry, base_url: str = "",
+                    override: str | None = None) -> Season | None:
+    """The registry entry that IS the wiki being built, or None.
+
+    ``override`` (``--season-current``) wins: ``test`` names the test entry, a
+    number names that season. Otherwise the build's own ``--base-url`` is
+    matched against every ``wiki_url`` -- the URL a realm publishes to is
+    already what season-brand keeps in step with server.env, so a promoted
+    season identifies itself with no extra flag. No match means no switcher.
+    """
+    if override:
+        o = str(override).strip().lower()
+        if o == "test":
+            hit = next((s for s in reg.seasons if s.is_test), None)
+        elif o.isdigit():
+            hit = reg.by_num(int(o))
+        else:
+            _warn(f"--season-current {override!r} is neither 'test' nor a "
+                  f"season number -- no season switcher")
+            return None
+        if hit is None:
+            _warn(f"--season-current {override!r} names no registry entry "
+                  f"-- no season switcher")
+        return hit
+    if not base_url:
+        return None
+    want = _norm_url(base_url)
+    return next((s for s in reg.seasons
+                 if s.wiki_url and _norm_url(s.wiki_url) == want), None)
+
+
+def switcher_rows(reg: Registry | None, base_url: str = "",
+                  override: str | None = None) -> list[dict]:
+    """Rows for the season switcher, in registry order, or ``[]`` for none.
+
+    ``[]`` -- and so no switcher at all -- unless this wiki is identified (see
+    :func:`resolve_current`) AND at least two entries carry a ``wiki_url``: a
+    menu with one choice is just noise, and a build that cannot say which
+    season it is would mark the wrong one current. A season missing from the
+    registry is simply not listed.
+
+    Plain dicts, because they ride in SiteChrome's ``.chrome.json``.
+    """
+    if not reg:
+        return []
+    current = resolve_current(reg, base_url, override)
+    listed = [s for s in reg.seasons if s.wiki_url]
+    if current is None or current not in listed or len(listed) < 2:
+        return []
+    return [{
+        "label": s.label,
+        "role": s.role,
+        "badge": ROLE_BADGES.get(s.role, s.role),
+        "url": s.wiki_url,
+        "deep_link": bool(s.deep_link),
+        "current": s is current,
+    } for s in listed]
