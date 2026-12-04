@@ -123,8 +123,25 @@ def summarize(spec: dict, today: date | None = None) -> dict:
     n_weeks = (stop - launch).days // 7
     week_of = lambda d: (d - launch).days // 7
 
-    sessions = [s for s in _load_sessions(spec["_paths"]["activity_cache"])
-                if launch <= s["join"].date() < launch + timedelta(weeks=n_weeks)]
+    all_sessions = [s for s in _load_sessions(spec["_paths"]["activity_cache"])
+                    if s["join"].date() >= launch]
+    sessions = [s for s in all_sessions
+                if s["join"].date() < launch + timedelta(weeks=n_weeks)]
+
+    # Everything the charts leave out, so the totals can still answer "how much
+    # was played, all told": the live season's unfinished week, the last partial
+    # week of an ended season, and -- for an archived season whose server keeps
+    # running -- every session after its end date (Season 2 stayed open beside
+    # Season 3). Hours and sessions only: accounts cannot be summed across
+    # seasons without names, and this file is deliberately name-free.
+    def _sum(ss):
+        return {"hours": round(sum(x["minutes"] or 0.0 for x in ss) / 60.0, 1),
+                "sessions": len(ss),
+                "accounts": len({x["player"] for x in ss})}
+    recorded = _sum(all_sessions)
+    recorded["through"] = max((x["join"].date() for x in all_sessions),
+                              default=launch).isoformat()
+    after_end = _sum([x for x in all_sessions if end and x["join"].date() >= end])
 
     active = [set() for _ in range(n_weeks)]
     hours = [0.0] * n_weeks
@@ -210,6 +227,10 @@ def summarize(spec: dict, today: date | None = None) -> dict:
             "kills": kills,
             "server_firsts": len(first_days),
         },
+        # Additive (summary version unchanged): a frozen summary written before
+        # these keys existed simply renders them as a dash.
+        "recorded": recorded,
+        "after_end": after_end if end else None,
         "notes": list(spec.get("notes") or []),
     }
 
@@ -329,34 +350,63 @@ def render_season_trends_page(summaries: list[dict], out: Path) -> bool:
         "a point for its value.</p>",
     ]
 
-    # Totals first: the headline numbers before the shapes.
-    trow = lambda name, f: (
+    # Totals first: the headline numbers before the shapes. The last column is
+    # every season together -- summed where a sum means something (hours,
+    # sessions, kills, firsts), a dash where it does not (accounts would count a
+    # returning player once per season; the summaries carry no names to dedupe).
+    rec = lambda s: s.get("recorded") or {}
+    def all_cell(fn):
+        vals = [fn(s) for s in summaries]
+        return "&mdash;" if any(v is None for v in vals) else E(_fmt_int(sum(vals)))
+    trow = lambda name, f, total=None: (
         f"<tr><th>{name}</th>"
-        + "".join(f"<td>{f(s)}</td>" for s in summaries) + "</tr>")
+        + "".join(f"<td>{f(s)}</td>" for s in summaries)
+        + f"<td><strong>{total if total is not None else '&mdash;'}</strong></td></tr>")
     tot = lambda k, fmt=_fmt_int: (lambda s: (
         "&mdash;" if s["totals"].get(k) is None else E(fmt(s["totals"][k]))))
     per_week = lambda s: (E(f"{s['totals']['hours'] / s['weeks']:,.0f}")
                           if s["weeks"] else "&mdash;")
+    all_hours = sum(rec(s).get("hours") or 0.0 for s in summaries)
+    all_sessions = sum(rec(s).get("sessions") or 0 for s in summaries)
+    rec_cell = lambda k: (lambda s: "&mdash;" if rec(s).get(k) is None
+                          else E(_fmt_int(rec(s)[k])))
+    after_cell = lambda s: (E(_fmt_int(s["after_end"]["hours"]))
+                            if s.get("after_end") else "&mdash;")
     parts += [
+        f'<p><strong>All seasons, all time: {_fmt_int(all_hours)} play-hours '
+        f"over {_fmt_int(all_sessions)} sessions.</strong> That counts every "
+        "recorded session, including the current unfinished week and play on a "
+        "season after it ended, which the weekly charts leave out.</p>",
         "<h2>At a glance</h2>",
         '<div style="overflow-x:auto;"><table class="data"><thead><tr><th></th>'
         + "".join(
             f'<th><span style="color:{_color(s["num"])}">&#9632;</span> '
             f"{E(s['label'])}</th>" for s in summaries)
-        + "</tr></thead><tbody>",
+        + "<th>All seasons</th></tr></thead><tbody>",
         trow("Launched", lambda s: E(date.fromisoformat(s["launch"]).strftime("%b %-d, %Y"))),
         trow("Ended", lambda s: (E(date.fromisoformat(s["end"]).strftime("%b %-d, %Y"))
                                   if s.get("end") else "still running")),
         trow("Weeks counted", lambda s: E(str(s["weeks"]))),
         trow("Players (accounts)", tot("accounts")),
-        trow("Sessions", tot("sessions")),
-        trow("Play-hours", tot("hours")),
+        trow("Sessions (charted weeks)", tot("sessions"),
+             all_cell(lambda s: s["totals"].get("sessions"))),
+        trow("Play-hours (charted weeks)", tot("hours"),
+             all_cell(lambda s: s["totals"].get("hours"))),
         trow("Play-hours per week", per_week),
+        trow("Played after the season ended (hours)", after_cell,
+             all_cell(lambda s: (s.get("after_end") or {}).get("hours", 0.0)
+                      if s.get("recorded") else None)),
+        trow("Play-hours, all recorded", rec_cell("hours"),
+             all_cell(lambda s: rec(s).get("hours"))),
+        trow("Sessions, all recorded", rec_cell("sessions"),
+             all_cell(lambda s: rec(s).get("sessions"))),
         trow("Median hours per player", tot("median_hours_per_account",
                                             lambda v: f"{v:.1f}")),
         trow("Peak concurrent", tot("peak")),
-        trow("Creatures slain", tot("kills")),
-        trow("Server firsts", tot("server_firsts")),
+        trow("Creatures slain", tot("kills"),
+             all_cell(lambda s: s["totals"].get("kills"))),
+        trow("Server firsts", tot("server_firsts"),
+             all_cell(lambda s: s["totals"].get("server_firsts"))),
         "</tbody></table></div>",
     ]
 
