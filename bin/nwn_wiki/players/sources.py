@@ -217,10 +217,18 @@ def load_combat_dummy_runs(conn) -> dict[str, list[dict]]:
     is it doing lately".
 
     Empty when the module has no combat dummy.
+
+    Only the standard dummy (tier 0) counts. The boss-tier dummy (tier 1, roadmap
+    more-combat-dummys-request) mitigates every hit on purpose, so mixing its
+    runs in would make a build's best/average DPR look worse the more it tests
+    against bosses. Older DBs predate the column; every row there is tier 0.
     """
     runs: dict[str, list[dict]] = {}
-    for uuid, dpr, rounds, at in _rows(
-            conn, "SELECT uuid, dpr, rounds, at FROM sessions"):
+    cols = {r[1] for r in _rows(conn, "PRAGMA table_info(sessions)")}
+    sql = "SELECT uuid, dpr, rounds, at FROM sessions"
+    if "tier" in cols:
+        sql += " WHERE tier = 0"
+    for uuid, dpr, rounds, at in _rows(conn, sql):
         if not uuid:
             continue
         runs.setdefault(uuid, []).append(
