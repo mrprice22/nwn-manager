@@ -571,14 +571,19 @@ function initMap() {
  * endpoint the elements are absent and this does nothing, and the fetch failing
  * is a normal offline state, not an error -- the server-rendered fallback text
  * already in the element is left exactly as it is. */
-const ONLINE_POLL_MS = 60000;
+/* The host pushes a new roster every 5 minutes, and every poll is a billed
+ * Worker request (static files are free), so polling faster only costs quota. */
+const ONLINE_POLL_MS = 5 * 60 * 1000;
 
 /* One poll for the whole visit: initPage() re-runs this after an in-place page
  * swap, which must replace the previous page's timer, not add a second one. */
 let onlineTimer = 0;
+let onlineOnVisible = null;
 
 function initOnlineStatus() {
   clearInterval(onlineTimer);
+  if (onlineOnVisible) document.removeEventListener('visibilitychange', onlineOnVisible);
+  onlineOnVisible = null;
   const roster = document.querySelector('[data-online-roster]');
   const badges = document.querySelectorAll('[data-online-count]');
   if (!roster && !badges.length) return;
@@ -644,7 +649,11 @@ function initOnlineStatus() {
     return href ? '<a href="' + esc(href) + '">' + esc(name) + '</a>' : esc(name);
   }
 
+  /* A hidden tab does not poll; it catches up when shown, if a poll is due. */
+  let lastPoll = 0;
   function tick() {
+    if (document.hidden) return;
+    lastPoll = Date.now();
     fetch(url, { cache: 'no-store' })
       .then(r => (r.ok ? r.json() : null))
       .then(paint)
@@ -653,6 +662,10 @@ function initOnlineStatus() {
 
   tick();
   onlineTimer = setInterval(tick, ONLINE_POLL_MS);
+  onlineOnVisible = () => {
+    if (!document.hidden && Date.now() - lastPoll >= ONLINE_POLL_MS) tick();
+  };
+  document.addEventListener('visibilitychange', onlineOnVisible);
 }
 
 function initFooterTimestamp() {
