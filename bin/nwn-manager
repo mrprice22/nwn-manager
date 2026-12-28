@@ -50,6 +50,9 @@ Usage:
                           Options:
                             --log-dir <dir>        NWN server log dir
                                                    (repeat for multiple)
+                            --min-publish-interval <min>  Least time between
+                              auto-publishes (default: 60; 0 = no minimum).
+                              A logout inside the gap is published after it.
                             --poll-interval <min>  Check interval in
                                                    minutes (default: 5)
                             --auto-publish         On player session end:
@@ -739,6 +742,7 @@ cmd_serve() {
 
   local log_dirs=()
   local poll_interval=5
+  local min_publish_interval=60
   local auto_publish=0
   local activity_cache=""
   local db_dir=""
@@ -756,6 +760,10 @@ cmd_serve() {
       --poll-interval)
         [[ -n ${2:-} ]] || { echo "error: --poll-interval requires a number" >&2; exit 2; }
         poll_interval=$2; shift 2
+        ;;
+      --min-publish-interval)
+        [[ ${2:-} =~ ^[0-9]+$ ]] || { echo "error: --min-publish-interval requires a whole number of minutes" >&2; exit 2; }
+        min_publish_interval=$((10#$2)); shift 2
         ;;
       --auto-publish)
         auto_publish=1; shift
@@ -836,21 +844,48 @@ cmd_serve() {
        "(auto-publish: ${publish_label})"
   echo "[$PROG] serve: project root: $root"
 
+  # Every publish is a git push and a wiki build, so they are kept at least
+  # min_publish_interval apart. A logout inside that gap is held, not dropped:
+  # the trigger below looks for any logout since the last refresh. The starting
+  # point comes from git, so the gap also survives a monitor restart.
+  local min_secs=0 last_refresh=0
+  if [[ $auto_publish -eq 1 ]]; then
+    min_secs=$(( min_publish_interval * 60 ))
+    last_refresh=$(git -C "$root" log -1 --since="$min_secs seconds ago" \
+      --grep="^Auto Wiki Activity Refresh:" --format=%ct 2>/dev/null || true)
+    last_refresh=${last_refresh:-0}
+    echo "[$PROG] serve: at least ${min_publish_interval}m between publishes"
+  fi
+  local held=0
+
   while true; do
-    local _now
+    local _now _epoch since_last window
     _now=$(date '+%Y-%m-%d %H:%M:%S')
+    _epoch=$(date +%s)
+    since_last=$(( _epoch - last_refresh ))
+    # Look back to the last refresh, up to the gap plus two polls (two, so a
+    # slow poll cannot step over a held logout). No gap: just the last poll.
+    window=$since_last
+    (( window <= min_secs + 2 * poll_secs )) || window=$(( min_secs + 2 * poll_secs ))
+    (( min_secs > 0 && window > 0 )) || window=$poll_secs
     # Trigger when: no players currently online AND a logout occurred within
-    # the last poll window.  This fires at most once per poll period per
-    # session end, naturally self-clears when the window expires, and
-    # survives monitor restarts without any saved state.
-    if python3 "$wiki_activity" --check-should-refresh "$poll_secs" \
+    # the window above.
+    if python3 "$wiki_activity" --check-should-refresh "$window" \
         "${log_dir_args[@]}" "${cache_args[@]}" "${since_args[@]}" 2>/dev/null; then
-      echo "[$PROG] serve: $_now — no players + recent logout; refreshing activity page"
-      if python3 "$wiki_activity" \
+      if (( since_last < min_secs )); then
+        if (( ! held )); then
+          echo "[$PROG] serve: $_now — no players + recent logout; holding the refresh" \
+               "until ${min_publish_interval}m after the last one"
+          held=1
+        fi
+      elif echo "[$PROG] serve: $_now — no players + recent logout; refreshing activity page"
+        python3 "$wiki_activity" \
           --src unpacked --out docs \
           "${log_dir_args[@]}" "${cache_args[@]}" "${since_args[@]}" \
           "${db_dir_args[@]}" "${vault_args[@]}" "${roadmap_args[@]}"; then
         echo "[$PROG] serve: activity page refreshed"
+        last_refresh=$_epoch
+        held=0
         if [[ $auto_publish -eq 1 ]]; then
           local ts
           ts=$(date '+%Y-%m-%d %H:%M:%S')

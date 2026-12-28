@@ -1317,6 +1317,7 @@ nwn-manager serve \
 |--------|---------|-------------|
 | `--log-dir <dir>` | *(required)* | NWN server log directory (same as `--log-dir` for `wiki`). Repeat for multiple roots. |
 | `--poll-interval <min>` | `5` | How often to check for player activity, in minutes. |
+| `--min-publish-interval <min>` | `60` | Least time between auto-publishes. A logout inside the gap is held and published once it ends. `0` = no minimum. Only applies with `--auto-publish`. |
 | `--auto-publish` | off | When enabled: after the last player leaves, refresh `activity.html`, `git commit`, and `git push`. |
 | `--activity-cache <path>` | `<first log-dir>/activity-sessions.json` | JSON cache file to persist session history across log rotations. |
 | `--db-dir <dir>` | *(none)* | Campaign database dir (`bestiarydb.sqlite3`); refreshes the ServerFirsts page alongside activity. |
@@ -1327,9 +1328,8 @@ nwn-manager serve \
 Every `--poll-interval` minutes the monitor checks two conditions:
 
 1. **No player is currently online** (no open session in the logs).
-2. **A player logout occurred within the last poll window** (a leave
-   event appears in the log files with a timestamp in the past
-   `--poll-interval` minutes).
+2. **A player logout occurred since the last refresh** (or, without
+   `--auto-publish`, within the past `--poll-interval` minutes).
 
 When both conditions hold, the monitor:
 
@@ -1340,13 +1340,11 @@ When both conditions hold, the monitor:
    - `git commit -m "Auto Wiki Activity Refresh: <datetime>"`
    - `git push`
 
-Because the trigger looks at the log timestamps directly rather than
-tracking in-memory state, the monitor is **stateless across restarts** —
-if it was stopped while a player was online and restarted after the last
-player left, it will still fire on the next poll as long as the logout is
-within the current poll window. The trigger also naturally self-clears:
-once the logout is older than one poll window, the condition no longer
-holds and no further refreshes fire until the next session ends.
+With `--auto-publish`, publishes are at least `--min-publish-interval`
+minutes apart. The monitor looks for any logout since the last refresh, so
+one inside the gap is held and published at the first poll after it with
+nobody online. The time of the last publish is read from git at startup, so
+the gap survives a restart of the monitor.
 
 This keeps the public wiki up to date without rebuilding the entire site
 after every session.
